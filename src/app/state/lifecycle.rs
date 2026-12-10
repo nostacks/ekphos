@@ -74,8 +74,10 @@ impl App {
                 self.state.keybinding_warning = Some(KeybindingWarning::new(error, KeybindingFallback::Previous));
             }
         }
+        self.state.appearance = self.dependencies.appearance_for(&config);
         self.state.config = config;
-        self.state.theme = Theme::from_name_in(&self.state.config.theme, &Config::themes_dir_in(&self.dependencies.config_dir));
+        let theme_name = self.active_theme_name().to_string();
+        self.state.theme = Theme::from_name_in(&theme_name, &Config::themes_dir_in(&self.dependencies.config_dir));
         self.editor.set_line_wrap(self.state.config.editor.line_wrap);
         self.editor.set_tab_width(self.state.config.editor.tab_width);
         self.editor.set_padding(self.state.config.editor.left_padding, self.state.config.editor.right_padding);
@@ -83,7 +85,6 @@ impl App {
         self.editor.set_scrolloff(self.state.config.editor.scrolloff as usize);
         self.update_editor_block();
         self.editor.set_selection_style(Style::default().fg(self.state.theme.foreground).bg(self.state.theme.selection));
-        let theme_name = self.state.config.theme.clone();
         self.sync_syntax_theme(&theme_name);
         self.state.syntax_service.clear_results();
         self.state.syntax_service.retry();
@@ -112,6 +113,10 @@ impl App {
         }
     }
 
+    pub fn active_theme_name(&self) -> &str {
+        self.state.config.active_theme(self.state.appearance)
+    }
+
     /// Swap the active runtime theme without touching config or reloading notes
     /// from disk. Content/editor views read `self.state.theme` live each frame, so the
     /// whole UI re-skins on the next render, and the code-block highlighter is
@@ -135,9 +140,10 @@ impl App {
         if themes.is_empty() {
             return;
         }
-        let selected = themes.iter().position(|t| t.name == self.state.config.theme).unwrap_or(0);
+        let original_theme_name = self.active_theme_name().to_string();
+        let selected = themes.iter().position(|t| t.name == original_theme_name).unwrap_or(0);
         let style = self.state.config.style;
-        self.state.theme_picker = Some(ThemePicker { themes, selected, scroll_offset: 0, style, original_theme_name: self.state.config.theme.clone(), original_style: style, syntax_themes: self.state.config.syntax_themes.clone() });
+        self.state.theme_picker = Some(ThemePicker { themes, selected, scroll_offset: 0, style, original_theme_name, original_style: style, syntax_themes: self.state.config.syntax_themes.clone() });
         self.state.dialog = DialogState::ThemeSelector;
         self.ensure_highlighter();
     }
@@ -220,9 +226,14 @@ impl App {
             self.state.config.syntax_themes = picker.syntax_themes;
             if let Some(entry) = picker.themes.get(picker.selected) {
                 let name = entry.name.clone();
-                self.state.config.theme = name.clone();
+                self.state.config.set_active_theme(self.state.appearance, name.clone());
                 self.apply_theme_named(&name);
-                self.state.status_message = Some(format!("Theme: {} · Style: {} · Syntax: {}", name, picker.style.display_name(), self.syntax_theme_label(&name)));
+                let label = match self.state.config.theme_mode(self.state.appearance) {
+                    Some(Appearance::Dark) => "Dark theme",
+                    Some(Appearance::Light) => "Light theme",
+                    None => "Theme",
+                };
+                self.state.status_message = Some(format!("{label}: {} · Style: {} · Syntax: {}", name, picker.style.display_name(), self.syntax_theme_label(&name)));
             }
             let _ = self.state.config.save_to_dir(&self.dependencies.config_dir);
         }

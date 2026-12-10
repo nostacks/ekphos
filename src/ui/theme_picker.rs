@@ -7,7 +7,7 @@ use ratatui::{
 };
 
 use crate::app::ThemePicker;
-use crate::config::{StyleMode, Theme};
+use crate::config::{Appearance, StyleMode, Theme};
 
 const MAX_VISIBLE: usize = 12;
 const MIN_WIDTH: u16 = 58;
@@ -21,6 +21,7 @@ pub struct ThemePickerView<'a> {
     pub theme: &'a Theme,
     pub picker: &'a ThemePicker,
     pub syntax_label: &'a str,
+    pub mode: Option<Appearance>,
 }
 
 pub fn render_theme_picker(f: &mut Frame, view: ThemePickerView<'_>) -> Option<usize> {
@@ -47,8 +48,9 @@ pub fn render_theme_picker(f: &mut Frame, view: ThemePickerView<'_>) -> Option<u
     let popup_y = (area.height.saturating_sub(popup_height)) / 2;
     let popup_area = Rect::new(popup_x, popup_y, popup_width, popup_height);
     f.render_widget(Clear, popup_area);
+    let title = view.mode.map_or_else(|| " Themes ".to_string(), |mode| format!(" Theme for {} mode ", mode.label()));
     let block = Block::default()
-        .title(Line::from(Span::styled(" Themes ", Style::default().fg(theme.dialog.title).add_modifier(Modifier::BOLD))))
+        .title(Line::from(Span::styled(title, Style::default().fg(theme.dialog.title).add_modifier(Modifier::BOLD))))
         .title_bottom(Line::from(Span::styled(" ↑↓ theme · ←→ style · s syntax · ⏎ apply · esc cancel ", Style::default().fg(theme.muted))).right_aligned())
         .borders(Borders::ALL)
         .border_style(Style::default().fg(theme.dialog.border))

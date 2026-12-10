@@ -46,6 +46,10 @@ pub struct GeneralConfig {
     pub welcome_shown: bool,
     #[serde(default = "default_theme_name")]
     pub theme: String,
+    #[serde(default = "default_theme_dark")]
+    pub theme_dark: String,
+    #[serde(default = "default_theme_light")]
+    pub theme_light: String,
     #[serde(default = "default_show_empty_dir")]
     pub show_empty_dir: bool,
     #[serde(default = "default_syntax_theme")]
@@ -214,6 +218,12 @@ fn default_show_empty_dir() -> bool {
 fn default_theme_name() -> String {
     "ekphos-dawn".to_string()
 }
+fn default_theme_dark() -> String {
+    default_theme_name()
+}
+fn default_theme_light() -> String {
+    "catppuccin-latte".to_string()
+}
 fn default_syntax_theme() -> String {
     crate::highlight::AUTO_SYNTAX_THEME.to_string()
 }
@@ -270,6 +280,8 @@ impl Default for GeneralConfig {
             attachments_dir: default_attachments_dir(),
             welcome_shown: default_welcome_shown(),
             theme: default_theme_name(),
+            theme_dark: default_theme_dark(),
+            theme_light: default_theme_light(),
             show_empty_dir: default_show_empty_dir(),
             syntax_theme: default_syntax_theme(),
             image_height: default_image_height(),
@@ -301,6 +313,43 @@ impl Deref for Config {
 impl DerefMut for Config {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.general
+    }
+}
+pub const AUTO_THEME: &str = "auto";
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Appearance {
+    Dark,
+    Light,
+}
+impl Appearance {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Dark => "dark",
+            Self::Light => "light",
+        }
+    }
+}
+impl GeneralConfig {
+    pub fn follows_appearance(&self) -> bool {
+        self.theme == AUTO_THEME
+    }
+    pub fn theme_mode(&self, appearance: Option<Appearance>) -> Option<Appearance> {
+        self.follows_appearance().then_some(appearance.unwrap_or(Appearance::Dark))
+    }
+    pub fn active_theme(&self, appearance: Option<Appearance>) -> &str {
+        match self.theme_mode(appearance) {
+            None => &self.theme,
+            Some(Appearance::Dark) => &self.theme_dark,
+            Some(Appearance::Light) => &self.theme_light,
+        }
+    }
+    pub fn set_active_theme(&mut self, appearance: Option<Appearance>, name: String) {
+        let slot = match self.theme_mode(appearance) {
+            None => &mut self.theme,
+            Some(Appearance::Dark) => &mut self.theme_dark,
+            Some(Appearance::Light) => &mut self.theme_light,
+        };
+        *slot = name;
     }
 }
 #[derive(Deserialize)]
@@ -1234,6 +1283,23 @@ mod tests {
             let parsed: Config = toml::from_str(&serialized).unwrap();
             assert_eq!(parsed.editor.mode, mode);
         }
+    }
+    #[test]
+    fn auto_theme_picks_the_theme_for_the_appearance_and_falls_back_to_bundled_pairs() {
+        let config: Config = toml::from_str("theme = 'auto'\n").unwrap();
+        assert_eq!(config.active_theme(Some(Appearance::Dark)), "ekphos-dawn");
+        assert_eq!(config.active_theme(Some(Appearance::Light)), "catppuccin-latte");
+        assert_eq!(config.active_theme(None), "ekphos-dawn");
+        let mut config: Config = toml::from_str("theme = 'auto'\ntheme_dark = 'gruvbox-dark'\ntheme_light = 'gruvbox-light'\n").unwrap();
+        assert_eq!(config.active_theme(Some(Appearance::Dark)), "gruvbox-dark");
+        assert_eq!(config.active_theme(Some(Appearance::Light)), "gruvbox-light");
+        config.set_active_theme(Some(Appearance::Light), "gruvbox-light-hard".to_string());
+        assert_eq!((config.theme.as_str(), config.theme_light.as_str(), config.theme_dark.as_str()), ("auto", "gruvbox-light-hard", "gruvbox-dark"));
+        let mut fixed: Config = toml::from_str("theme = 'dracula'\n").unwrap();
+        assert_eq!(fixed.theme_mode(Some(Appearance::Light)), None);
+        assert_eq!(fixed.active_theme(Some(Appearance::Light)), "dracula");
+        fixed.set_active_theme(Some(Appearance::Light), "kanagawa".to_string());
+        assert_eq!((fixed.theme.as_str(), fixed.theme_light.as_str()), ("kanagawa", "catppuccin-latte"));
     }
     #[test]
     fn general_table_deserializes_config_values() {

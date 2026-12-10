@@ -15,7 +15,7 @@ use ratatui::{
 };
 use ratatui_image::{picker::Picker, sliced::SlicedProtocol};
 
-use crate::config::{Config, EditingMode, StyleMode, Theme, ThemeEntry, ThemeFile};
+use crate::config::{Appearance, Config, EditingMode, StyleMode, Theme, ThemeEntry, ThemeFile};
 use crate::editor::{CursorShape, Editor, Position};
 use crate::graph;
 use crate::graph::{GraphEdge, GraphFileFingerprint, GraphFilter, GraphIndex, GraphLinkScope, GraphMode, GraphNode, GraphResponse, GraphSourceFile, GraphSourceMetadata, GraphWorker};
@@ -182,7 +182,9 @@ impl AppBuilder {
             Ok(keymap) => (keymap, None),
             Err(error) => (Keymap::default(), Some(KeybindingWarning::new(error, KeybindingFallback::Defaults))),
         };
-        let theme = Theme::from_name_in(&config.theme, &Config::themes_dir_in(&dependencies.config_dir));
+        let appearance = dependencies.appearance_for(&config);
+        let theme_name = config.active_theme(appearance).to_string();
+        let theme = Theme::from_name_in(&theme_name, &Config::themes_dir_in(&dependencies.config_dir));
         let mut list_state = ListState::default();
         list_state.select(Some(0));
         let mut editor = Editor::new_with_clipboard(vec![String::new()], Arc::clone(&dependencies.clipboard));
@@ -234,7 +236,7 @@ impl AppBuilder {
         let sidebar_collapsed = config.sidebar_collapsed;
         let outline_collapsed = config.outline_collapsed;
         let frontmatter_hidden = config.frontmatter_hidden;
-        let syntax_theme = theme.syntax_theme_request(config.syntax_themes.get(&config.theme).map(String::as_str), &config.syntax_theme);
+        let syntax_theme = theme.syntax_theme_request(config.syntax_themes.get(&theme_name).map(String::as_str), &config.syntax_theme);
         let (_, index_receiver) = mpsc::channel();
         let mut app = App {
             vault: VaultState::new(crate::vault::Vault::default(), list_state),
@@ -252,6 +254,7 @@ impl AppBuilder {
                 show_welcome,
                 show_changelog,
                 theme,
+                appearance,
                 config,
                 dialog,
                 input_buffer,

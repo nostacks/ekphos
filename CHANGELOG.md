@@ -4,6 +4,10 @@ Notable Ekphos changes are summarized here. The in-app “What’s new” dialog
 
 ## [Unreleased]
 
+### Summary
+
+- Added `theme = "auto"`, which uses `theme_dark` or `theme_light` depending on whether the terminal background is dark or light. Ekphos checks at startup and when the config is reloaded (`Ctrl+Shift+R`). The pair defaults to `ekphos-dawn` and `catppuccin-latte`, and in auto mode the theme selector (`Ctrl+T`) sets the theme for the current mode.
+
 ## [0.60.20] - 2026-10-06
 
 ### Summary

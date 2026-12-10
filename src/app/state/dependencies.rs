@@ -22,6 +22,31 @@ impl Clock for SystemClock {
     }
 }
 
+pub trait AppearanceProbe: Send + Sync {
+    fn detect(&self) -> Option<Appearance>;
+}
+
+#[derive(Debug, Default)]
+pub struct TerminalAppearance;
+
+impl AppearanceProbe for TerminalAppearance {
+    fn detect(&self) -> Option<Appearance> {
+        match terminal_colorsaurus::theme_mode(terminal_colorsaurus::QueryOptions::default()).ok()? {
+            terminal_colorsaurus::ThemeMode::Light => Some(Appearance::Light),
+            _ => Some(Appearance::Dark),
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct FixedAppearance(pub Option<Appearance>);
+
+impl AppearanceProbe for FixedAppearance {
+    fn detect(&self) -> Option<Appearance> {
+        self.0
+    }
+}
+
 pub use crate::image_service::{DisabledNetworkImageService, NetworkImageService, SystemNetworkImageService};
 
 #[derive(Clone)]
@@ -31,14 +56,19 @@ pub struct AppDependencies {
     pub clipboard: Arc<dyn crate::clipboard::Clipboard>,
     pub clock: Arc<dyn Clock>,
     pub network_images: Arc<dyn NetworkImageService>,
+    pub appearance: Arc<dyn AppearanceProbe>,
 }
 
 impl AppDependencies {
     pub fn production() -> Self {
-        Self { config_dir: Config::config_dir(), cache_dir: default_cache_dir(), clipboard: crate::clipboard::default_clipboard(), clock: Arc::new(SystemClock), network_images: Arc::new(SystemNetworkImageService) }
+        Self { config_dir: Config::config_dir(), cache_dir: default_cache_dir(), clipboard: crate::clipboard::default_clipboard(), clock: Arc::new(SystemClock), network_images: Arc::new(SystemNetworkImageService), appearance: Arc::new(TerminalAppearance) }
     }
 
     pub fn headless(config_dir: PathBuf, cache_dir: PathBuf) -> Self {
-        Self { config_dir, cache_dir, clipboard: Arc::new(crate::clipboard::MemoryClipboard::default()), clock: Arc::new(SystemClock), network_images: Arc::new(DisabledNetworkImageService) }
+        Self { config_dir, cache_dir, clipboard: Arc::new(crate::clipboard::MemoryClipboard::default()), clock: Arc::new(SystemClock), network_images: Arc::new(DisabledNetworkImageService), appearance: Arc::new(FixedAppearance::default()) }
+    }
+
+    pub fn appearance_for(&self, config: &Config) -> Option<Appearance> {
+        config.follows_appearance().then(|| self.appearance.detect()).flatten()
     }
 }

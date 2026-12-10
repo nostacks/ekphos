@@ -125,7 +125,8 @@ pub fn render(f: &mut Frame, app: &mut App) {
         DialogState::ThemeSelector => {
             if let Some(picker) = app.state.theme_picker.as_ref() {
                 let syntax_label = picker.themes.get(picker.selected).map(|entry| app.syntax_theme_label(&entry.name)).unwrap_or_default();
-                let scroll = theme_picker::render_theme_picker(f, theme_picker::ThemePickerView { theme: &app.state.theme, picker, syntax_label: &syntax_label });
+                let mode = app.state.config.theme_mode(app.state.appearance);
+                let scroll = theme_picker::render_theme_picker(f, theme_picker::ThemePickerView { theme: &app.state.theme, picker, syntax_label: &syntax_label, mode });
                 if let (Some(scroll), Some(picker)) = (scroll, app.state.theme_picker.as_mut()) {
                     picker.scroll_offset = scroll;
                 }
@@ -447,6 +448,46 @@ mod tests {
         assert_eq!(fixture.app.syntax_theme_label("gruvbox-light"), "Auto (InspiredGitHub)");
         fixture.app.confirm_theme_selection();
         assert!(fixture.app.state.config.syntax_themes.is_empty());
+    }
+
+    fn reload_with_appearance(fixture: &mut GoldenApp, appearance: crate::config::Appearance, config: &str) {
+        let config_dir = fixture.root.join("config");
+        fs::create_dir_all(&config_dir).unwrap();
+        fs::write(config_dir.join("config.toml"), format!("notes_dir = '{}'\n{config}", fixture.root.join("vault").display())).unwrap();
+        fixture.app.dependencies.appearance = std::sync::Arc::new(crate::app::FixedAppearance(Some(appearance)));
+        fixture.app.reload_config();
+    }
+
+    fn bundled_background(name: &str) -> Color {
+        crate::config::Theme::from_name_in(name, std::path::Path::new("/nonexistent-ekphos-themes")).background
+    }
+
+    #[test]
+    fn auto_theme_follows_the_terminal_appearance_and_the_selector_sets_that_mode() {
+        use crate::config::Appearance;
+        let mut fixture = GoldenApp::new();
+        reload_with_appearance(&mut fixture, Appearance::Light, "theme = 'auto'\ntheme_light = 'gruvbox-light'\n");
+        assert_eq!(fixture.app.state.theme.background, bundled_background("gruvbox-light"));
+        fixture.app.open_theme_selector();
+        let buffer = draw(&mut fixture, 100, 30);
+        let screen = (0..30).map(|y| row_text(&buffer, y)).collect::<Vec<_>>().join("\n");
+        assert!(screen.contains("Theme for light mode"), "{screen}");
+        select_theme(&mut fixture, "catppuccin-latte");
+        fixture.app.confirm_theme_selection();
+        assert_eq!(fixture.app.state.config.theme, "auto");
+        assert_eq!(fixture.app.state.config.theme_light, "catppuccin-latte");
+        assert_eq!(fixture.app.state.theme.background, bundled_background("catppuccin-latte"));
+
+        reload_with_appearance(&mut fixture, Appearance::Dark, "theme = 'auto'\ntheme_dark = 'gruvbox-dark'\n");
+        assert_eq!(fixture.app.state.theme.background, bundled_background("gruvbox-dark"));
+        fixture.app.open_theme_selector();
+        select_theme(&mut fixture, "dracula");
+        fixture.app.cancel_theme_selection();
+        assert_eq!(fixture.app.state.theme.background, bundled_background("gruvbox-dark"));
+
+        reload_with_appearance(&mut fixture, Appearance::Light, "theme = 'kanagawa'\n");
+        assert_eq!(fixture.app.state.appearance, None);
+        assert_eq!(fixture.app.state.theme.background, bundled_background("kanagawa"));
     }
 
     #[test]

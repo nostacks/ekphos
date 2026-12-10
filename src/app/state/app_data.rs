@@ -997,6 +997,7 @@ pub struct UiState {
     pub show_welcome: bool,
     pub show_changelog: bool,
     pub theme: Theme,
+    pub appearance: Option<Appearance>,
     pub config: Config,
     pub dialog: DialogState,
     pub input_buffer: String,
