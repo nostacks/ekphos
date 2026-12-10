@@ -3,6 +3,7 @@
 [![Crates.io](https://img.shields.io/crates/v/ekphos)](https://crates.io/crates/ekphos)
 [![Rust](https://img.shields.io/badge/rust-1.90%2B-orange)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/crates/l/ekphos)](https://github.com/nostacks/ekphos/blob/main/LICENSE)
+[![ekphos on The Terminal Index](https://cli.masoko.net/badge/ekphos.svg)](https://cli.masoko.net/tools/ekphos/)
 
 A lightweight, fast, terminal-based markdown research tool built with Rust.
 
