@@ -33,7 +33,6 @@ use inline::*;
 pub use layout::render_content;
 pub(crate) use links::detect_bare_url_len;
 use search_highlights::*;
-pub(crate) use tables::cell_visible_width;
 use tables::*;
 pub(crate) use wrapping::content_item_click_col;
 use wrapping::*;
@@ -61,6 +60,7 @@ const INLINE_THUMBNAIL_MAX_WIDTH: u16 = 40;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::text::cell_visible_width;
 
     #[test]
     fn image_protocol_keys_are_stable_per_placement() {
@@ -141,8 +141,6 @@ mod tests {
     #[test]
     fn ready_inline_math_reserves_its_rendered_cell_width() {
         let states = vec![InlineMathRenderState::Ready { image_key: "math:test".to_string(), size: Size::new(5, 2), text_row: 1, raster: MathRaster::default() }];
-        let source = inline_math_layout_source("Energy $E = mc^2$.", &states);
-        assert_eq!(source, "Energy □□□□□.");
         let spans = parse_inline_formatting_with_math::<fn(&str) -> bool>("Energy $E = mc^2$.", &Theme::default(), None, None, &states);
         let placeholder = spans.iter().find(|span| is_inline_math_placeholder(span.content.as_ref())).unwrap();
         assert_eq!(UnicodeWidthStr::width(placeholder.content.as_ref()), 5);

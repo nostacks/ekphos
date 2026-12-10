@@ -313,22 +313,3 @@ pub(super) fn inline_math_placeholder(width: u16) -> String {
 pub(super) fn is_inline_math_placeholder(text: &str) -> bool {
     text.starts_with(INLINE_MATH_MARKER)
 }
-
-pub(super) fn inline_math_layout_source(text: &str, states: &[InlineMathRenderState]) -> String {
-    if states.is_empty() {
-        return text.to_string();
-    }
-    let mut result = String::with_capacity(text.len());
-    let mut previous_end = 0;
-    for (index, expression) in crate::core::markdown::inline_math(text).into_iter().enumerate() {
-        result.push_str(&text[previous_end..expression.range.start]);
-        if let Some(InlineMathRenderState::Ready { size, .. }) = states.get(index) {
-            result.push_str(&"□".repeat(usize::from(size.width.max(1))));
-        } else {
-            result.push_str(expression.source);
-        }
-        previous_end = expression.range.end;
-    }
-    result.push_str(&text[previous_end..]);
-    result
-}

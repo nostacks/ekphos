@@ -289,6 +289,29 @@ mod tests {
     }
 
     #[test]
+    fn preview_sizes_long_links_by_their_title_not_their_url() {
+        let url = format!("https://example.com/{}", "segment/".repeat(30));
+        let long_title = format!("{}closing", "wrapped title words ".repeat(4));
+        let content = format!("See [the link title]({url}) here.\n- A [list link]({url})\n- [ ] A [task link]({url})\nNext line\n[{long_title}]({url})\nLast line\n");
+        let mut fixture = GoldenApp::with_content(&content);
+        let buffer = draw(&mut fixture, 100, 20);
+        let rows = (0..buffer.area.height).map(|y| row_text(&buffer, y)).collect::<Vec<_>>();
+        let row_of = |needle: &str| rows.iter().position(|row| row.contains(needle)).unwrap_or_else(|| panic!("{needle} missing:\n{}", rows.join("\n")));
+        let prose = row_of("See the link title here.");
+        assert_eq!(row_of("• A list link"), prose + 1, "{}", rows.join("\n"));
+        assert_eq!(row_of("A task link"), prose + 2, "{}", rows.join("\n"));
+        assert_eq!(row_of("Next line"), prose + 3, "{}", rows.join("\n"));
+        assert_eq!(row_of("closing") - row_of("wrapped title"), 1, "{}", rows.join("\n"));
+        assert_eq!(row_of("Last line"), row_of("closing") + 1, "{}", rows.join("\n"));
+
+        fixture.app.state.focus = crate::app::Focus::Content;
+        fixture.app.document.content_cursor = 4;
+        let buffer = draw(&mut fixture, 100, 20);
+        let rows = (0..buffer.area.height).map(|y| row_text(&buffer, y)).collect::<Vec<_>>();
+        assert!(rows.iter().any(|row| row.contains("closing Open ↗")), "{}", rows.join("\n"));
+    }
+
+    #[test]
     fn preview_formats_nested_unordered_markers_as_bullets() {
         let mut fixture = GoldenApp::with_content("- parent\n\t- tab child\n    * space child\n\t+ plus child\n");
         let buffer = draw(&mut fixture, 100, 20);
@@ -720,7 +743,7 @@ mod tests {
         let mut fixture = GoldenApp::with_content(
             "---\ntags: [golden, phase6]\ndate: 2026-08-21\n---\n# ASCII and\ttabs\n\nCombining e\u{301}, CJK 日本語, emoji 😀, and a [wide link 開く](https://example.test).\n\nA deliberately long wrapping line keeps ASCII, e\u{301}, 日本語, and 😀 coordinates stable across terminal rows.\n\n- [ ] task with [[fixture|wiki alias]]\n\n| left | centered 日本 | right 😀 |\n|:-----|:-------------:|---------:|\n| e\u{301} | [開く](https://example.test/table) | tabs\there |\n\nText before ![inline](missing.png) and after.\n",
         );
-        assert_eq!(fixture.hash(100, 36), 1_420_924_652_973_427_897);
+        assert_eq!(fixture.hash(100, 36), 12_800_849_898_536_409_799);
     }
 
     #[test]

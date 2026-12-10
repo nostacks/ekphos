@@ -42,92 +42,28 @@ pub fn render_content(f: &mut Frame, app: &mut App, area: Rect) {
     let document_tables = &app.document.document_tables;
     let document_link_ranges = &app.document.document_link_ranges;
     let mut scratch = std::mem::take(&mut app.document.content_render_scratch);
-    let calc_wrapped_height = |text: &str, prefix_len: usize| -> u16 {
-        if text.is_empty() || available_width == 0 {
-            return 1;
-        }
-        let content_width = available_width.saturating_sub(prefix_len);
-        if content_width == 0 {
-            return 1;
-        }
-        let mut lines = 1u16;
-        let mut current_line_width = 0usize;
-        for word in text.split_whitespace() {
-            let word_width = cell_visible_width(word);
-            if current_line_width == 0 {
-                if word_width > content_width {
-                    lines += ((word_width - 1) / content_width) as u16;
-                }
-                current_line_width = word_width;
-            } else if current_line_width + 1 + word_width <= content_width {
-                current_line_width += 1 + word_width;
-            } else {
-                lines += 1;
-                if word_width > content_width {
-                    lines += ((word_width - 1) / content_width) as u16;
-                }
-                current_line_width = word_width.min(content_width);
-            }
-        }
-        lines.min(max_item_height)
-    };
-    let calc_inline_math_height = |spans: Vec<Span<'_>>, states: &[InlineMathRenderState]| -> u16 {
-        let wrapped = wrap_line_for_cursor(spans, (inner_area.width as usize).saturating_sub(1), theme);
-        inline_math_visual_height(&wrapped, states).min(max_item_height)
-    };
+    let measure_area = Rect::new(0, 0, inner_area.width, 1);
     if scratch.height_generation != app.document.document_generation || scratch.height_width != available_width || scratch.item_text_heights.len() != app.document.content_items.len() {
         let reusable: std::collections::HashMap<u64, u16> = if scratch.height_width == available_width { scratch.item_height_keys.iter().zip(&scratch.item_text_heights).filter_map(|(key, height)| key.map(|key| (key, *height))).collect() } else { std::collections::HashMap::new() };
         let measure = |idx: usize, item: &ContentItem| -> u16 {
             match item {
-                ContentItem::TextLine { range, .. } => {
+                ContentItem::TextLine { range, callout, .. } => {
                     let line = normalize_whitespace(document.slice(*range));
-                    let (prose_source, prefix_len) = unordered_list_parts(&line).map_or((line.as_str(), 4), |(indent, body)| (body, 4 + indent.len()));
-                    if !inline_math[idx].is_empty() {
-                        let mut spans = vec![Span::raw("  ")];
-                        if let Some((indent, body)) = unordered_list_parts(&line) {
-                            if !indent.is_empty() {
-                                spans.push(Span::raw(indent.to_string()));
-                            }
-                            spans.push(Span::raw("• "));
-                            spans.extend(parse_inline_formatting_with_math::<fn(&str) -> bool>(body, theme, None, None, &inline_math[idx]));
-                        } else if let Some(body) = line.strip_prefix("> ") {
-                            spans.push(Span::raw("┃ "));
-                            spans.extend(parse_inline_formatting_with_math::<fn(&str) -> bool>(body, theme, None, None, &inline_math[idx]));
-                        } else {
-                            spans.extend(parse_inline_formatting_with_math::<fn(&str) -> bool>(&line, theme, None, None, &inline_math[idx]));
-                        }
-                        return calc_inline_math_height(spans, &inline_math[idx]);
-                    }
-                    if app.inline_image_count_at(idx) == 0 {
-                        calc_wrapped_height(&inline_math_layout_source(prose_source, &inline_math[idx]), prefix_len)
-                    } else {
-                        let prose_source = prose_source.strip_prefix("> ").unwrap_or(prose_source);
-                        let prose = inline_prose_text_with_math(prose_source, theme, &inline_math[idx]);
-                        if prose.is_empty() {
-                            0
-                        } else {
-                            calc_wrapped_height(&prose, prefix_len)
+                    if app.inline_image_count_at(idx) > 0 {
+                        let prose_source = unordered_list_parts(&line).map_or(line.as_str(), |(_, body)| body);
+                        if inline_prose_text_with_math(prose_source.strip_prefix("> ").unwrap_or(prose_source), theme, &inline_math[idx]).is_empty() {
+                            return 0;
                         }
                     }
+                    let has_text_link = app.item_all_links_at(idx).iter().any(|link| !matches!(link, LinkInfo::Image { .. }));
+                    let rows = content_line_rows(&line, RenderContext::new(theme, measure_area, false, 0, has_text_link), None::<fn(&str) -> bool>, None, &inline_math[idx], *callout);
+                    inline_math_visual_height(&rows, &inline_math[idx]).min(max_item_height)
                 }
-                ContentItem::TaskItem { text, indent, .. } => {
-                    let text = document.slice(*text);
-                    if !inline_math[idx].is_empty() {
-                        let expanded = expand_tabs(text);
-                        let mut spans = vec![Span::raw("  ")];
-                        if *indent > 0 {
-                            spans.push(Span::raw(task_tree_prefix(*indent as usize, false)));
-                        }
-                        spans.extend([Span::raw("["), Span::raw(" "), Span::raw("]"), Span::raw(" ")]);
-                        spans.extend(parse_inline_formatting_with_math::<fn(&str) -> bool>(&expanded, theme, None, None, &inline_math[idx]));
-                        return calc_inline_math_height(spans, &inline_math[idx]);
-                    }
-                    if app.inline_image_count_at(idx) == 0 {
-                        calc_wrapped_height(&inline_math_layout_source(text, &inline_math[idx]), 6 + *indent as usize)
-                    } else {
-                        let prose = inline_prose_text_with_math(text, theme, &inline_math[idx]);
-                        calc_wrapped_height(&prose, 6 + *indent as usize)
-                    }
+                ContentItem::TaskItem { text, checked, indent, .. } => {
+                    let expanded = expand_tabs(document.slice(*text));
+                    let task = TaskItemRenderState { checked: *checked, indent: *indent as usize, has_next_sibling: false };
+                    let rows = task_item_rows(&expanded, task, RenderContext::new(theme, measure_area, false, 0, false), None::<fn(&str) -> bool>, &inline_math[idx]);
+                    inline_math_visual_height(&rows, &inline_math[idx]).min(max_item_height)
                 }
                 ContentItem::Callout { range, .. } => callout_header_height(document.slice(*range), inner_area.width, theme).min(max_item_height),
                 _ => 0,

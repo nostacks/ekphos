@@ -8,6 +8,7 @@ Notable Ekphos changes are summarized here. The in-app “What’s new” dialog
 
 - Added `theme = "auto"`, which uses `theme_dark` or `theme_light` depending on whether the terminal background is dark or light. Ekphos checks at startup and when the config is reloaded (`Ctrl+Shift+R`). The pair defaults to `ekphos-dawn` and `catppuccin-latte`, and in auto mode the theme selector (`Ctrl+T`) sets the theme for the current mode.
 - Fixed a "Wayland clipboard init failed" message that was drawn over the screen on the first copy or paste when Ekphos falls back to the X11 clipboard, as on WSL.
+- Fixed empty rows below long links in preview. Prose lines and tasks now reserve exactly the rows they draw, so a link's hidden URL no longer adds height.
 
 ## [0.60.20] - 2026-10-06
 

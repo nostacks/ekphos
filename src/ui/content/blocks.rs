@@ -33,8 +33,29 @@ pub(super) fn render_content_line<F>(
 where
     F: Fn(&str) -> bool,
 {
+    let RenderContext { theme, area, is_cursor, .. } = context;
+    let line = normalize_whitespace(line);
+    let wrapped_lines = content_line_rows(&line, context, wiki_link_validator, fold_state, math_states, callout);
+    let (mut wrapped_lines, placements) = extract_inline_math_placements(wrapped_lines, math_states, area);
+    if let Some(kind) = callout {
+        continue_callout_bar(&mut wrapped_lines, callout_color(theme, kind));
+    }
+    let bg_style = if is_cursor { Style::default().bg(theme.selection) } else { Style::default() };
+    for (i, wrapped_line) in wrapped_lines.iter().enumerate() {
+        let line_area = Rect { x: area.x, y: area.y.saturating_add(i as u16), width: area.width, height: 1 };
+        if line_area.y < area.y + area.height {
+            let paragraph = Paragraph::new(wrapped_line.clone()).style(bg_style);
+            f.render_widget(paragraph, line_area);
+        }
+    }
+    placements
+}
+
+pub(super) fn content_line_rows<'a, F>(line: &'a str, context: RenderContext<'_>, wiki_link_validator: Option<F>, fold_state: Option<bool>, math_states: &[InlineMathRenderState], callout: Option<CalloutKind>) -> Vec<Line<'a>>
+where
+    F: Fn(&str) -> bool,
+{
     let RenderContext { theme, area, is_cursor, selected_link, has_link } = context;
-    let line = &normalize_whitespace(line);
     let cursor_indicator = if is_cursor { "▶ " } else { "  " };
     let available_width = (area.width as usize).saturating_sub(1); // 1 char right padding
     let fold_indicator = |is_folded: Option<bool>, color: ratatui::style::Color| -> Span {
@@ -101,20 +122,7 @@ where
     } else {
         styled_line
     };
-    let wrapped_lines = wrap_line_for_cursor(final_line.spans, available_width, theme);
-    let (mut wrapped_lines, placements) = extract_inline_math_placements(wrapped_lines, math_states, area);
-    if let Some(kind) = callout {
-        continue_callout_bar(&mut wrapped_lines, callout_color(theme, kind));
-    }
-    let bg_style = if is_cursor { Style::default().bg(theme.selection) } else { Style::default() };
-    for (i, wrapped_line) in wrapped_lines.iter().enumerate() {
-        let line_area = Rect { x: area.x, y: area.y.saturating_add(i as u16), width: area.width, height: 1 };
-        if line_area.y < area.y + area.height {
-            let paragraph = Paragraph::new(wrapped_line.clone()).style(bg_style);
-            f.render_widget(paragraph, line_area);
-        }
-    }
-    placements
+    wrap_line_for_cursor(final_line.spans, available_width, theme)
 }
 
 pub(super) fn render_code_line(f: &mut Frame, theme: &Theme, line: &str, highlighted_spans: Option<Vec<Span<'static>>>, area: Rect, is_cursor: bool) {
@@ -261,6 +269,25 @@ pub(super) fn render_task_item<F>(f: &mut Frame, text: &str, task: TaskItemRende
 where
     F: Fn(&str) -> bool,
 {
+    let RenderContext { theme, area, is_cursor, .. } = context;
+    let expanded_text = expand_tabs(text);
+    let wrapped_lines = task_item_rows(&expanded_text, task, context, wiki_link_validator, math_states);
+    let (wrapped_lines, placements) = extract_inline_math_placements(wrapped_lines, math_states, area);
+    let bg_style = if is_cursor { Style::default().bg(theme.selection) } else { Style::default() };
+    for (i, wrapped_line) in wrapped_lines.iter().enumerate() {
+        let line_area = Rect { x: area.x, y: area.y.saturating_add(i as u16), width: area.width, height: 1 };
+        if line_area.y < area.y + area.height {
+            let paragraph = Paragraph::new(wrapped_line.clone()).style(bg_style);
+            f.render_widget(paragraph, line_area);
+        }
+    }
+    placements
+}
+
+pub(super) fn task_item_rows<'a, F>(expanded_text: &'a str, task: TaskItemRenderState, context: RenderContext<'_>, wiki_link_validator: Option<F>, math_states: &[InlineMathRenderState]) -> Vec<Line<'a>>
+where
+    F: Fn(&str) -> bool,
+{
     let TaskItemRenderState { checked, indent, has_next_sibling } = task;
     let RenderContext { theme, area, is_cursor, selected_link, has_link: has_links } = context;
     let cursor_indicator = if is_cursor { "▶ " } else { "  " };
@@ -272,7 +299,6 @@ where
     } else {
         theme.secondary
     };
-    let expanded_text = expand_tabs(text);
     let available_width = (area.width as usize).saturating_sub(1); // 1 char right padding
     let link_selected = if is_cursor && has_links && selected_link > 0 {
         Some(selected_link - 1)
@@ -281,7 +307,7 @@ where
     } else {
         None
     };
-    let mut text_spans = parse_inline_formatting_with_math(&expanded_text, theme, link_selected, wiki_link_validator, math_states);
+    let mut text_spans = parse_inline_formatting_with_math(expanded_text, theme, link_selected, wiki_link_validator, math_states);
     if checked {
         text_spans = text_spans
             .into_iter()
@@ -300,17 +326,7 @@ where
     }
     spans.extend([Span::styled("[", bracket_style), Span::styled(if checked { "x" } else { " " }, checkbox_style), Span::styled("]", bracket_style), Span::styled(" ", Style::default())]);
     spans.extend(text_spans);
-    let wrapped_lines = wrap_line_for_cursor(spans, available_width, theme);
-    let (wrapped_lines, placements) = extract_inline_math_placements(wrapped_lines, math_states, area);
-    let bg_style = if is_cursor { Style::default().bg(theme.selection) } else { Style::default() };
-    for (i, wrapped_line) in wrapped_lines.iter().enumerate() {
-        let line_area = Rect { x: area.x, y: area.y.saturating_add(i as u16), width: area.width, height: 1 };
-        if line_area.y < area.y + area.height {
-            let paragraph = Paragraph::new(wrapped_line.clone()).style(bg_style);
-            f.render_widget(paragraph, line_area);
-        }
-    }
-    placements
+    wrap_line_for_cursor(spans, available_width, theme)
 }
 
 /// Build a branch connector with the same display width as the Markdown
