@@ -62,7 +62,41 @@ pub fn default_clipboard() -> Arc<dyn Clipboard> {
 #[cfg(not(target_os = "android"))]
 fn clipboard_context() -> Option<&'static Mutex<ClipboardContext>> {
     static CTX: OnceLock<Option<Mutex<ClipboardContext>>> = OnceLock::new();
-    CTX.get_or_init(|| native_clipboard_available().then(|| ClipboardContext::new().ok().map(Mutex::new)).flatten()).as_ref()
+    CTX.get_or_init(|| native_clipboard_available().then(|| without_stderr(ClipboardContext::new).ok().map(Mutex::new)).flatten()).as_ref()
+}
+
+#[cfg(all(unix, not(target_os = "android")))]
+fn without_stderr<T>(f: impl FnOnce() -> T) -> T {
+    let _restore = silence_stderr();
+    f()
+}
+
+#[cfg(not(unix))]
+fn without_stderr<T>(f: impl FnOnce() -> T) -> T {
+    f()
+}
+
+#[cfg(all(unix, not(target_os = "android")))]
+struct RestoreStderr(std::os::fd::OwnedFd);
+
+#[cfg(all(unix, not(target_os = "android")))]
+impl Drop for RestoreStderr {
+    fn drop(&mut self) {
+        use std::os::fd::AsRawFd;
+        unsafe { libc::dup2(self.0.as_raw_fd(), libc::STDERR_FILENO) };
+    }
+}
+
+#[cfg(all(unix, not(target_os = "android")))]
+fn silence_stderr() -> Option<RestoreStderr> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let devnull = std::fs::OpenOptions::new().write(true).open("/dev/null").ok()?;
+    let saved = unsafe { libc::dup(libc::STDERR_FILENO) };
+    if saved < 0 {
+        return None;
+    }
+    let restore = RestoreStderr(unsafe { OwnedFd::from_raw_fd(saved) });
+    (unsafe { libc::dup2(devnull.as_raw_fd(), libc::STDERR_FILENO) } >= 0).then_some(restore)
 }
 
 #[cfg(target_os = "macos")]
@@ -322,6 +356,21 @@ mod tests {
         assert_eq!(file_entry_path("file:///home/me/Pasted%20image.png"), PathBuf::from("/home/me/Pasted image.png"));
         assert_eq!(file_entry_path("file://localhost/home/me/caf%C3%A9.png"), PathBuf::from("/home/me/café.png"));
         assert_eq!(file_entry_path("file:///home/me/100%.png"), PathBuf::from("/home/me/100%.png"));
+    }
+
+    #[cfg(all(unix, not(target_os = "android")))]
+    #[test]
+    fn clipboard_setup_output_stays_off_the_terminal() {
+        use std::os::fd::AsRawFd;
+        let identity = |fd: i32| {
+            let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+            assert_eq!(unsafe { libc::fstat(fd, &mut stat) }, 0);
+            (stat.st_dev, stat.st_ino)
+        };
+        let devnull = std::fs::File::open("/dev/null").unwrap();
+        let before = identity(libc::STDERR_FILENO);
+        assert_eq!(without_stderr(|| identity(libc::STDERR_FILENO)), identity(devnull.as_raw_fd()));
+        assert_eq!(identity(libc::STDERR_FILENO), before);
     }
 
     #[test]
