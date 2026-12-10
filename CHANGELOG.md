@@ -4,6 +4,8 @@ Notable Ekphos changes are summarized here. The in-app “What’s new” dialog
 
 ## [Unreleased]
 
+## [0.60.30] - 2026-12-11
+
 ### Summary
 
 - Added `theme = "auto"`, which uses `theme_dark` or `theme_light` depending on whether the terminal background is dark or light. Ekphos checks at startup and when the config is reloaded (`Ctrl+Shift+R`). The pair defaults to `ekphos-dawn` and `catppuccin-latte`, and in auto mode the theme selector (`Ctrl+T`) sets the theme for the current mode.
@@ -77,7 +79,8 @@ Ekphos is now part of nostacks, a software lab founded by Ekphos’s creator. Ek
 
 - Improved terminal compatibility and packaging across supported platforms.
 
-[Unreleased]: https://github.com/nostacks/ekphos/compare/v0.60.20...HEAD
+[Unreleased]: https://github.com/nostacks/ekphos/compare/v0.60.30...HEAD
+[0.60.30]: https://github.com/nostacks/ekphos/releases/tag/v0.60.30
 [0.60.20]: https://github.com/nostacks/ekphos/releases/tag/v0.60.20
 [0.60.10]: https://github.com/nostacks/ekphos/releases/tag/v0.60.10
 [0.60.0]: https://github.com/nostacks/ekphos/releases/tag/v0.60.0
