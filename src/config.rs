@@ -33,6 +33,8 @@ pub struct Config {
     pub frontmatter_templates: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub syntax_themes: BTreeMap<String, String>,
+    #[serde(skip)]
+    pub opened_dir: Option<PathBuf>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GeneralConfig {
@@ -379,7 +381,7 @@ impl<'de> Deserialize<'de> for Config {
         D: serde::Deserializer<'de>,
     {
         let file = ConfigFile::deserialize(deserializer)?;
-        Ok(Self { general: file.general.unwrap_or(file.legacy_general), editor: file.editor, keybindings: file.keybindings, frontmatter_templates: file.frontmatter_templates, syntax_themes: file.syntax_themes })
+        Ok(Self { general: file.general.unwrap_or(file.legacy_general), editor: file.editor, keybindings: file.keybindings, frontmatter_templates: file.frontmatter_templates, syntax_themes: file.syntax_themes, opened_dir: None })
     }
 }
 impl Config {
@@ -512,7 +514,10 @@ impl Config {
         Ok(())
     }
     pub fn notes_path(&self) -> PathBuf {
-        expand_home(&self.notes_dir)
+        self.opened_dir.clone().unwrap_or_else(|| expand_home(&self.notes_dir))
+    }
+    pub fn notes_dir_label(&self) -> String {
+        self.opened_dir.as_ref().map_or_else(|| self.notes_dir.clone(), |dir| dir.display().to_string())
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

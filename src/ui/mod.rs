@@ -208,7 +208,7 @@ mod tests {
                 app.poll_graph_workers();
                 std::thread::yield_now();
             }
-            app.state.config.notes_dir = "/fixture/vault".to_string();
+            app.state.config.opened_dir = Some(PathBuf::from("/fixture/vault"));
             app.state.input_buffer = "/fixture/vault".to_string();
             if let Some(note) = app.vault.notes.first_mut() {
                 note.file_path = Some(PathBuf::from("/fixture/vault/fixture.md"));

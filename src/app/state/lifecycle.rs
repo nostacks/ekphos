@@ -24,14 +24,14 @@ impl App {
             return Self::new();
         };
         let mut config = Config::load_or_create();
-        config.notes_dir = notes_dir.to_string_lossy().to_string();
+        config.opened_dir = Some(notes_dir);
         AppBuilder::explicit(config, target_file).build()
     }
 
     /// Construct an application without consulting process-global config,
     /// cache, clipboard, clock, or network state.
     pub fn new_injected(mut config: Config, vault_path: PathBuf, target_file: Option<PathBuf>, dependencies: AppDependencies) -> Self {
-        config.notes_dir = vault_path.to_string_lossy().to_string();
+        config.opened_dir = Some(vault_path);
         AppBuilder::injected(config, target_file, dependencies).build()
     }
 
@@ -62,7 +62,8 @@ impl App {
         if self.editor.mode == Mode::Edit {
             return;
         }
-        let config = Config::load_from_dir(&self.dependencies.config_dir);
+        let mut config = Config::load_from_dir(&self.dependencies.config_dir);
+        config.opened_dir = self.state.config.opened_dir.clone();
         match Keymap::from_config(&config.keybindings) {
             Ok(mut keymap) => {
                 keymap.reset_pending();
@@ -315,6 +316,30 @@ mod tests {
         restarted.open_changelog();
         assert!(restarted.state.show_changelog);
         assert_eq!(restarted.state.changelog_scroll, 0);
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn opening_a_folder_keeps_the_configured_notes_dir() {
+        let id = NEXT_ROOT.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("ekphos-opened-dir-{}-{id}", std::process::id()));
+        let vault = root.join("vault");
+        let config_dir = root.join("config");
+        fs::create_dir_all(&vault).unwrap();
+        fs::write(vault.join("note.md"), "# Note\n").unwrap();
+
+        let config = Config { general: crate::config::GeneralConfig { notes_dir: "~/Documents/ekphos".to_string(), last_seen_changelog_version: None, ..Default::default() }, ..Default::default() };
+        config.save_to_dir(&config_dir).unwrap();
+        let dependencies = AppDependencies::headless(config_dir.clone(), root.join("cache"));
+        let mut app = App::new_injected(config, vault.clone(), None, dependencies);
+        assert_eq!(app.state.config.notes_path(), vault);
+
+        app.dismiss_changelog();
+        assert_eq!(Config::load_from_dir(&config_dir).notes_dir, "~/Documents/ekphos");
+
+        app.reload_config();
+        assert_eq!(app.state.config.notes_path(), vault);
 
         let _ = fs::remove_dir_all(root);
     }

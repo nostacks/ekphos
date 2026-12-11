@@ -1050,6 +1050,7 @@ impl App {
 
     pub fn complete_onboarding(&mut self) {
         self.state.config.notes_dir = self.state.input_buffer.clone();
+        self.state.config.opened_dir = None;
         let _ = self.state.config.save_to_dir(&self.dependencies.config_dir);
         let notes_path = self.state.config.notes_path();
         let _ = fs::create_dir_all(&notes_path);
