@@ -88,6 +88,8 @@ pub struct GeneralConfig {
     pub floating_cursor: bool,
     #[serde(default)]
     pub style: StyleMode,
+    #[serde(default = "default_show_tree_lines")]
+    pub show_tree_lines: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EditorConfig {
@@ -272,6 +274,9 @@ fn default_transparent_bg() -> bool {
 fn default_floating_cursor() -> bool {
     false
 }
+fn default_show_tree_lines() -> bool {
+    true
+}
 impl Default for GeneralConfig {
     fn default() -> Self {
         Self {
@@ -301,6 +306,7 @@ impl Default for GeneralConfig {
             transparent_bg: default_transparent_bg(),
             floating_cursor: default_floating_cursor(),
             style: StyleMode::default(),
+            show_tree_lines: default_show_tree_lines(),
         }
     }
 }
@@ -1346,6 +1352,13 @@ mod tests {
         assert_eq!(config.attachments_dir, "./assets");
         let serialized = toml::to_string_pretty(&config).unwrap();
         assert!(serialized.contains("attachments_dir = \"./assets\""));
+    }
+    #[test]
+    fn tree_lines_default_on_and_can_be_turned_off() {
+        let config: Config = toml::from_str("notes_dir = '/tmp/notes'").unwrap();
+        assert!(config.show_tree_lines);
+        let config: Config = toml::from_str("[general]\nshow_tree_lines = false\n").unwrap();
+        assert!(!config.show_tree_lines);
     }
     #[test]
     fn panel_widths_default_when_missing_from_toml() {

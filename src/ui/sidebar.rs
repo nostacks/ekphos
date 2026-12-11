@@ -7,7 +7,7 @@ use ratatui::{
 };
 
 use super::panel::{panel_surface, render_accent_bar, render_panel, PanelFrame, SurfaceKind};
-use super::tree_guides::tree_guides;
+use super::tree_guides::{plain_indents, tree_guides};
 use crate::app::{CutItem, Focus, Mode, SearchState, SidebarItemKind, VaultState};
 use crate::config::{Config, Theme};
 
@@ -63,12 +63,14 @@ pub fn render_sidebar(f: &mut Frame, view: SidebarView<'_>, area: Rect) -> Rect 
     }
     let is_searching = view.search.search_active && !view.search.search_query.is_empty();
     let guide_style = Style::default().fg(theme.muted);
+    let tree_lines = view.config.show_tree_lines;
     let depths: Vec<usize> = view.vault.sidebar_items.iter().map(|item| item.depth).collect();
+    let guides = if tree_lines { tree_guides(&depths) } else { plain_indents(&depths) };
     let items: Vec<ListItem> = view
         .vault
         .sidebar_items
         .iter()
-        .zip(tree_guides(&depths))
+        .zip(guides)
         .enumerate()
         .map(|(idx, (item, guide))| {
             let is_selected = idx == view.vault.selected_sidebar_index;
@@ -111,7 +113,7 @@ pub fn render_sidebar(f: &mut Frame, view: SidebarView<'_>, area: Rect) -> Rect 
             };
             let icon = match icon {
                 Some(icon) => Span::styled(icon, style),
-                None if item.depth > 0 => Span::styled("─ ", guide_style),
+                None if tree_lines && item.depth > 0 => Span::styled("─ ", guide_style),
                 None => Span::raw("  "),
             };
             ListItem::new(Line::from(vec![Span::styled(guide, guide_style), icon, Span::styled(display_name, style)]))

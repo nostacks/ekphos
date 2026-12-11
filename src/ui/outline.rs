@@ -7,7 +7,7 @@ use ratatui::{
 };
 
 use super::panel::{panel_surface, render_panel, PanelFrame, SurfaceKind};
-use super::tree_guides::{heading_depths, tree_guides};
+use super::tree_guides::{heading_depths, plain_indents, tree_guides};
 use crate::app::{DocumentSnapshot, DocumentState, EditorSession, Focus, Mode};
 use crate::config::{Config, Theme};
 
@@ -36,12 +36,13 @@ pub fn render_outline(f: &mut Frame, view: OutlineView<'_>, area: Rect) -> Outli
         return render_collapsed_outline(f, &view, area);
     }
     let guide_style = Style::default().fg(theme.muted);
-    let depths = heading_depths(view.document.outline.iter().map(|item| item.level));
+    let levels = view.document.outline.iter().map(|item| item.level);
+    let guides = if view.config.show_tree_lines { tree_guides(&heading_depths(levels)) } else { plain_indents(&levels.map(|level| usize::from(level.saturating_sub(1))).collect::<Vec<_>>()) };
     let items: Vec<ListItem> = view
         .document
         .outline
         .iter()
-        .zip(tree_guides(&depths))
+        .zip(guides)
         .map(|(item, guide)| {
             let prefix = match item.level {
                 1 => "# ",

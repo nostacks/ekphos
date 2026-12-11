@@ -19,6 +19,10 @@ pub fn tree_guides(depths: &[usize]) -> Vec<String> {
     guides
 }
 
+pub fn plain_indents(depths: &[usize]) -> Vec<String> {
+    depths.iter().map(|&depth| "  ".repeat(depth)).collect()
+}
+
 pub fn heading_depths(levels: impl IntoIterator<Item = u8>) -> Vec<usize> {
     let mut ancestors: Vec<u8> = Vec::new();
     levels
@@ -56,6 +60,11 @@ mod tests {
     #[test]
     fn several_roots_have_no_guides() {
         assert_eq!(tree_guides(&[0, 0, 1, 0]), ["", "", "└─", ""]);
+    }
+
+    #[test]
+    fn plain_indents_keep_two_columns_per_level() {
+        assert_eq!(plain_indents(&[0, 1, 2]), ["", "  ", "    "]);
     }
 
     #[test]
