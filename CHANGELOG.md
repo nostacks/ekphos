@@ -4,6 +4,14 @@ Notable Ekphos changes are summarized here. The in-app “What’s new” dialog
 
 ## [Unreleased]
 
+## [0.60.50] - 2026-12-11
+
+### Summary
+
+- Ekphos now opens without waiting for the vault scan. Notes load in the background, and the status bar shows a spinner and a running note count until the sidebar fills in. Switching back to the terminal also refreshes notes in the background instead of freezing.
+- Fixed stale pieces of images, equations, and diagrams staying on screen after scrolling or switching notes.
+- Added a blank row above the status bar when `style = "flat"`.
+
 ## [0.60.40] - 2026-12-11
 
 ### Summary
@@ -86,7 +94,8 @@ Ekphos is now part of nostacks, a software lab founded by Ekphos’s creator. Ek
 
 - Improved terminal compatibility and packaging across supported platforms.
 
-[Unreleased]: https://github.com/nostacks/ekphos/compare/v0.60.40...HEAD
+[Unreleased]: https://github.com/nostacks/ekphos/compare/v0.60.50...HEAD
+[0.60.50]: https://github.com/nostacks/ekphos/releases/tag/v0.60.50
 [0.60.40]: https://github.com/nostacks/ekphos/releases/tag/v0.60.40
 [0.60.30]: https://github.com/nostacks/ekphos/releases/tag/v0.60.30
 [0.60.20]: https://github.com/nostacks/ekphos/releases/tag/v0.60.20
