@@ -7,6 +7,7 @@ use ratatui::{
 };
 
 use super::panel::{panel_surface, render_accent_bar, render_panel, PanelFrame, SurfaceKind};
+use super::tree_guides::tree_guides;
 use crate::app::{CutItem, Focus, Mode, SearchState, SidebarItemKind, VaultState};
 use crate::config::{Config, Theme};
 
@@ -61,14 +62,16 @@ pub fn render_sidebar(f: &mut Frame, view: SidebarView<'_>, area: Rect) -> Rect 
         }
     }
     let is_searching = view.search.search_active && !view.search.search_query.is_empty();
+    let guide_style = Style::default().fg(theme.muted);
+    let depths: Vec<usize> = view.vault.sidebar_items.iter().map(|item| item.depth).collect();
     let items: Vec<ListItem> = view
         .vault
         .sidebar_items
         .iter()
+        .zip(tree_guides(&depths))
         .enumerate()
-        .map(|(idx, item)| {
+        .map(|(idx, (item, guide))| {
             let is_selected = idx == view.vault.selected_sidebar_index;
-            let indent = "  ".repeat(item.depth);
             let is_cut = match (&view.vault.cut_buffer, &item.kind) {
                 (Some(CutItem::Note { source_path, .. }), SidebarItemKind::Note { note_id }) => view.vault.notes.iter().find(|note| note.id == *note_id).and_then(|note| note.file_path.as_ref()).map(|path| path == source_path).unwrap_or(false),
                 (Some(CutItem::Folder { source_path, .. }), SidebarItemKind::Folder(folder)) => &folder.path == source_path,
@@ -76,7 +79,7 @@ pub fn render_sidebar(f: &mut Frame, view: SidebarView<'_>, area: Rect) -> Rect 
             };
             let (icon, mut style) = match &item.kind {
                 SidebarItemKind::Folder(folder) => {
-                    let icon = if folder.expanded { "▼ " } else { "▶ " };
+                    let icon = if folder.expanded { Some("▼ ") } else { Some("▶ ") };
                     let folder_color = if folder.expanded { sidebar_theme.folder_expanded } else { sidebar_theme.folder };
                     let style = if is_selected { Style::default().fg(folder_color).add_modifier(Modifier::BOLD) } else { Style::default().fg(folder_color) };
                     (icon, style)
@@ -84,9 +87,9 @@ pub fn render_sidebar(f: &mut Frame, view: SidebarView<'_>, area: Rect) -> Rect 
                 SidebarItemKind::Note { note_id } => {
                     let note = view.vault.notes.iter().find(|note| note.id == *note_id);
                     let icon = match note.map(|note| note.kind) {
-                        Some(crate::vault::VaultFileKind::Base) => "▦ ",
-                        Some(crate::vault::VaultFileKind::Canvas) => "◇ ",
-                        Some(crate::vault::VaultFileKind::Markdown) | None => "  ",
+                        Some(crate::vault::VaultFileKind::Base) => Some("▦ "),
+                        Some(crate::vault::VaultFileKind::Canvas) => Some("◇ "),
+                        Some(crate::vault::VaultFileKind::Markdown) | None => None,
                     };
                     let is_match = is_searching && view.vault.notes.iter().position(|note| note.id == *note_id).is_some_and(|index| view.search.search_matched_notes.contains(&index));
                     let style = if is_selected {
@@ -106,8 +109,12 @@ pub fn render_sidebar(f: &mut Frame, view: SidebarView<'_>, area: Rect) -> Rect 
                 SidebarItemKind::Note { note_id } => view.vault.notes.iter().find(|note| note.id == note_id).map(|note| note.title.as_str()).unwrap_or(""),
                 SidebarItemKind::Folder(_) => item.display_name.as_str(),
             };
-            let display = format!("{}{}{}", indent, icon, display_name);
-            ListItem::new(Line::from(Span::styled(display, style)))
+            let icon = match icon {
+                Some(icon) => Span::styled(icon, style),
+                None if item.depth > 0 => Span::styled("─ ", guide_style),
+                None => Span::raw("  "),
+            };
+            ListItem::new(Line::from(vec![Span::styled(guide, guide_style), icon, Span::styled(display_name, style)]))
         })
         .collect();
     let focused = view.focus == Focus::Sidebar && view.mode == Mode::Normal;

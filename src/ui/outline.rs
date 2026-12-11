@@ -7,6 +7,7 @@ use ratatui::{
 };
 
 use super::panel::{panel_surface, render_panel, PanelFrame, SurfaceKind};
+use super::tree_guides::{heading_depths, tree_guides};
 use crate::app::{DocumentSnapshot, DocumentState, EditorSession, Focus, Mode};
 use crate::config::{Config, Theme};
 
@@ -34,12 +35,14 @@ pub fn render_outline(f: &mut Frame, view: OutlineView<'_>, area: Rect) -> Outli
     if view.minimized {
         return render_collapsed_outline(f, &view, area);
     }
+    let guide_style = Style::default().fg(theme.muted);
+    let depths = heading_depths(view.document.outline.iter().map(|item| item.level));
     let items: Vec<ListItem> = view
         .document
         .outline
         .iter()
-        .map(|item| {
-            let indent = "  ".repeat(item.level.saturating_sub(1) as usize);
+        .zip(tree_guides(&depths))
+        .map(|(item, guide)| {
             let prefix = match item.level {
                 1 => "# ",
                 2 => "## ",
@@ -55,7 +58,7 @@ pub fn render_outline(f: &mut Frame, view: OutlineView<'_>, area: Rect) -> Outli
             let source_line = item.source_line as usize;
             let raw_title = if view.editor.mode == Mode::Edit { view.editor.line(source_line).unwrap_or("") } else { view.snapshot.and_then(|document| document.line(source_line)).unwrap_or("") };
             let title = crate::core::markdown::heading(raw_title).map_or(raw_title, |heading| heading.text);
-            ListItem::new(Line::from(Span::styled(format!("{}{}{}", indent, prefix, expand_tabs(title)), style)))
+            ListItem::new(Line::from(vec![Span::styled(guide, guide_style), Span::styled(format!("{}{}", prefix, expand_tabs(title)), style)]))
         })
         .collect();
     let focused = view.focus == Focus::Outline && view.editor.mode == Mode::Normal;
