@@ -763,6 +763,7 @@ dependencies = [
  "ratex-parser",
  "ratex-render",
  "ratex-types",
+ "rayon",
  "regex",
  "resvg",
  "serde",

@@ -5,14 +5,12 @@ use ratatui::{
     widgets::{Block, Borders, Paragraph, Wrap},
     Frame,
 };
-use ratatui_image::{
-    sliced::{SignedPosition, SlicedImage, SlicedProtocol},
-    Resize,
-};
+use ratatui_image::{sliced::SlicedProtocol, Resize};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{normalize_image_destination, App, ContentItem, DialogState, DocumentRange, DocumentSnapshot, Focus, InlineImageRect, LinkInfo, Mode};
 use crate::config::Theme;
+use crate::ui::image_placement::render_sliced_image;
 use crate::ui::panel::{panel_surface, render_panel, PanelFrame, SurfaceKind};
 
 mod blocks;

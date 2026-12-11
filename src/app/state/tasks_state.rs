@@ -497,7 +497,7 @@ impl App {
             self.tasks.dirty = true;
             return;
         }
-        let Some(path) = self.vault.notes.iter().find(|note| note.id == task.note_id).and_then(|note| note.file_path.clone()) else {
+        let Some(path) = self.vault.note_by_id(task.note_id).and_then(|note| note.file_path.clone()) else {
             self.show_error_toast("The task's note is no longer in the vault");
             self.tasks.dirty = true;
             return;

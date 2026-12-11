@@ -324,7 +324,7 @@ pub(super) fn execute_app_command(app: &mut App, command: AppCommand) -> bool {
             if let Some(item) = app.vault.sidebar_items.get(app.vault.selected_sidebar_index) {
                 match &item.kind {
                     SidebarItemKind::Note { note_id } => {
-                        if let Some(note) = app.vault.notes.iter().find(|note| note.id == *note_id) {
+                        if let Some(note) = app.vault.note_by_id(*note_id) {
                             app.state.input_buffer = note.title.clone();
                             app.state.dialog_error = None;
                             app.state.dialog = DialogState::RenameNote;
@@ -344,7 +344,7 @@ pub(super) fn execute_app_command(app: &mut App, command: AppCommand) -> bool {
             app.state.needs_full_clear = true;
         }
         AppCommand::ReloadFiles => {
-            app.reload_on_focus();
+            app.reload_files();
             app.state.needs_full_clear = true;
         }
         AppCommand::OpenQuickSearch => app.open_search_picker(),

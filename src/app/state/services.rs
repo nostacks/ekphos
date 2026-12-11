@@ -8,6 +8,7 @@ pub struct BackgroundActivity {
 
 impl App {
     pub fn poll_background(&mut self) -> BackgroundActivity {
+        let scan_changed = self.poll_vault_scan();
         let base_changed = self.poll_base_evaluation();
         let structured_changed = self.poll_structured_vault();
         let pending_images = self.pending_image_count();
@@ -23,7 +24,8 @@ impl App {
         let tasks_changed = self.poll_task_scan();
         let cleared = std::mem::take(&mut self.state.needs_full_clear);
         let toast_changed = self.tick_toast();
-        let redraw = base_changed
+        let redraw = scan_changed
+            || base_changed
             || structured_changed
             || images_changed
             || self.pending_image_count() < pending_images
@@ -39,7 +41,8 @@ impl App {
         let highlight_work = self.has_highlight_work();
         let base_work = self.base_evaluation_pending();
         let structured_work = self.editor.mode == Mode::Normal && self.active_document_kind() == Some(crate::vault::VaultFileKind::Base);
-        let has_work = structured_work
+        let has_work = self.is_scanning_vault()
+            || structured_work
             || base_work
             || self.image_has_background_work()
             || self.syntax_service_status() == crate::syntax_service::SyntaxServiceStatus::Loading

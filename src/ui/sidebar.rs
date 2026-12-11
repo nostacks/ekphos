@@ -75,7 +75,7 @@ pub fn render_sidebar(f: &mut Frame, view: SidebarView<'_>, area: Rect) -> Rect 
         .map(|(idx, (item, guide))| {
             let is_selected = idx == view.vault.selected_sidebar_index;
             let is_cut = match (&view.vault.cut_buffer, &item.kind) {
-                (Some(CutItem::Note { source_path, .. }), SidebarItemKind::Note { note_id }) => view.vault.notes.iter().find(|note| note.id == *note_id).and_then(|note| note.file_path.as_ref()).map(|path| path == source_path).unwrap_or(false),
+                (Some(CutItem::Note { source_path, .. }), SidebarItemKind::Note { note_id }) => view.vault.note_by_id(*note_id).and_then(|note| note.file_path.as_ref()).map(|path| path == source_path).unwrap_or(false),
                 (Some(CutItem::Folder { source_path, .. }), SidebarItemKind::Folder(folder)) => &folder.path == source_path,
                 _ => false,
             };
@@ -87,13 +87,13 @@ pub fn render_sidebar(f: &mut Frame, view: SidebarView<'_>, area: Rect) -> Rect 
                     (icon, style)
                 }
                 SidebarItemKind::Note { note_id } => {
-                    let note = view.vault.notes.iter().find(|note| note.id == *note_id);
+                    let note = view.vault.note_by_id(*note_id);
                     let icon = match note.map(|note| note.kind) {
                         Some(crate::vault::VaultFileKind::Base) => Some("▦ "),
                         Some(crate::vault::VaultFileKind::Canvas) => Some("◇ "),
                         Some(crate::vault::VaultFileKind::Markdown) | None => None,
                     };
-                    let is_match = is_searching && view.vault.notes.iter().position(|note| note.id == *note_id).is_some_and(|index| view.search.search_matched_notes.contains(&index));
+                    let is_match = is_searching && view.vault.note_position(*note_id).is_some_and(|index| view.search.search_matched_notes.contains(&index));
                     let style = if is_selected {
                         Style::default().fg(sidebar_theme.item_selected).add_modifier(Modifier::BOLD)
                     } else if is_match {
@@ -108,7 +108,7 @@ pub fn render_sidebar(f: &mut Frame, view: SidebarView<'_>, area: Rect) -> Rect 
                 style = style.add_modifier(Modifier::DIM | Modifier::ITALIC);
             }
             let display_name = match item.kind {
-                SidebarItemKind::Note { note_id } => view.vault.notes.iter().find(|note| note.id == note_id).map(|note| note.title.as_str()).unwrap_or(""),
+                SidebarItemKind::Note { note_id } => view.vault.note_by_id(note_id).map(|note| note.title.as_str()).unwrap_or(""),
                 SidebarItemKind::Folder(_) => item.display_name.as_str(),
             };
             let icon = match icon {

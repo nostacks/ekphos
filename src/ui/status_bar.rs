@@ -175,6 +175,13 @@ pub fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
     } else {
         vec![]
     };
+    let scan_indicator = match app.vault_scan_status() {
+        Some(status) => {
+            let label = if status.documents == 0 { "scanning  ".to_string() } else { format!("scanning {} notes  ", status.documents) };
+            vec![Span::styled(format!("{} ", status.spinner), Style::default().fg(theme.primary).add_modifier(Modifier::BOLD)), Span::styled(label, Style::default().fg(theme.muted))]
+        }
+        None => vec![],
+    };
     let zen_indicator = if app.state.zen_mode { vec![Span::styled("zen  ", Style::default().fg(theme.info).add_modifier(Modifier::BOLD))] } else { vec![] };
     let stats = Span::styled(format!("{} words", word_count), Style::default().fg(statusbar.mode));
     let position = Span::styled(format!("  {}%", percentage), Style::default().fg(statusbar.mode));
@@ -188,6 +195,7 @@ pub fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
         left_content.extend(status_spans);
     }
     let mut right_content = recording_indicator;
+    right_content.extend(scan_indicator);
     right_content.extend(indexing_indicator);
     right_content.extend(zen_indicator);
     right_content.extend(vec![stats, position, help]);

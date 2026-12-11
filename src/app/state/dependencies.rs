@@ -57,15 +57,16 @@ pub struct AppDependencies {
     pub clock: Arc<dyn Clock>,
     pub network_images: Arc<dyn NetworkImageService>,
     pub appearance: Arc<dyn AppearanceProbe>,
+    pub background_scans: bool,
 }
 
 impl AppDependencies {
     pub fn production() -> Self {
-        Self { config_dir: Config::config_dir(), cache_dir: default_cache_dir(), clipboard: crate::clipboard::default_clipboard(), clock: Arc::new(SystemClock), network_images: Arc::new(SystemNetworkImageService), appearance: Arc::new(TerminalAppearance) }
+        Self { config_dir: Config::config_dir(), cache_dir: default_cache_dir(), clipboard: crate::clipboard::default_clipboard(), clock: Arc::new(SystemClock), network_images: Arc::new(SystemNetworkImageService), appearance: Arc::new(TerminalAppearance), background_scans: true }
     }
 
     pub fn headless(config_dir: PathBuf, cache_dir: PathBuf) -> Self {
-        Self { config_dir, cache_dir, clipboard: Arc::new(crate::clipboard::MemoryClipboard::default()), clock: Arc::new(SystemClock), network_images: Arc::new(DisabledNetworkImageService), appearance: Arc::new(FixedAppearance::default()) }
+        Self { config_dir, cache_dir, clipboard: Arc::new(crate::clipboard::MemoryClipboard::default()), clock: Arc::new(SystemClock), network_images: Arc::new(DisabledNetworkImageService), appearance: Arc::new(FixedAppearance::default()), background_scans: false }
     }
 
     pub fn appearance_for(&self, config: &Config) -> Option<Appearance> {

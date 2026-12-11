@@ -44,18 +44,7 @@ impl App {
     }
 
     pub fn reload_on_focus(&mut self) {
-        if self.editor.mode == Mode::Edit {
-            return;
-        }
-        let scroll_offset = self.document.content_scroll_offset;
-        let content_cursor = self.document.content_cursor;
-        self.load_notes_from_dir();
-        self.update_content_items();
-        self.refresh_changed_images();
-        let len = self.document.content_items.len();
-        self.document.content_cursor = content_cursor.min(len.saturating_sub(1));
-        self.document.content_scroll_offset = if len == 0 { 0 } else { scroll_offset.clamp(1, len) };
-        self.update_outline();
+        self.request_vault_scan(VaultScanKind::Refresh, false);
     }
 
     pub fn reload_config(&mut self) {
@@ -89,7 +78,7 @@ impl App {
         self.sync_syntax_theme(&theme_name);
         self.state.syntax_service.clear_results();
         self.state.syntax_service.retry();
-        self.load_notes_from_dir();
+        self.request_vault_scan(VaultScanKind::Refresh, true);
         self.update_content_items();
         self.update_outline();
     }

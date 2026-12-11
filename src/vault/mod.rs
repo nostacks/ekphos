@@ -7,13 +7,14 @@ pub mod journal;
 pub use frontmatter::Frontmatter;
 
 use crate::core::{FrontmatterSummary, NoteId, NoteMetadata, VaultPath};
+use rayon::prelude::*;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -99,6 +100,26 @@ pub enum CatalogEntry {
     Note(Box<CatalogNote>),
 }
 
+#[derive(Debug, Default)]
+pub struct ScanProgress {
+    documents: AtomicUsize,
+    cancelled: AtomicBool,
+}
+
+impl ScanProgress {
+    pub fn documents(&self) -> usize {
+        self.documents.load(Ordering::Relaxed)
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Vault {
     root: PathBuf,
@@ -141,8 +162,12 @@ impl std::error::Error for VaultError {
 
 impl Vault {
     pub fn scan(root: impl AsRef<Path>) -> io::Result<(Self, Vec<CatalogEntry>)> {
+        Self::scan_with_progress(root, &ScanProgress::default())
+    }
+
+    pub fn scan_with_progress(root: impl AsRef<Path>, progress: &ScanProgress) -> io::Result<(Self, Vec<CatalogEntry>)> {
         let root = root.as_ref().to_path_buf();
-        let mut entries = scan_entries(&root, &root)?;
+        let mut entries = scan_entries(&root, &root, progress)?;
         assign_unique_note_ids(&mut entries);
         let mut notes = HashMap::new();
         collect_notes(&entries, &mut notes);
@@ -151,6 +176,10 @@ impl Vault {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    pub fn same_documents(&self, other: &Vault) -> bool {
+        self.root == other.root && self.notes.len() == other.notes.len() && self.notes.iter().all(|(id, record)| other.notes.get(id).is_some_and(|other| other.path == record.path && other.fingerprint == record.fingerprint))
     }
 
     pub fn fingerprint(&self, id: NoteId) -> Option<FileFingerprint> {
@@ -278,18 +307,14 @@ impl BodyCache {
 }
 
 pub fn contains_supported_document(path: &Path) -> bool {
-    let Ok(entries) = fs::read_dir(path) else {
+    let Ok(entries) = directory_entries(path) else {
         return false;
     };
-    entries.flatten().any(|entry| {
-        let entry_path = entry.path();
-        let Ok(file_type) = entry.file_type() else {
-            return false;
-        };
+    entries.into_par_iter().any(|(entry_path, file_type)| {
         if file_type.is_symlink() {
             false
         } else if file_type.is_dir() {
-            !entry_path.file_name().is_some_and(|name| name.to_string_lossy().starts_with('.')) && contains_supported_document(&entry_path)
+            !is_hidden(&entry_path) && contains_supported_document(&entry_path)
         } else {
             file_type.is_file() && VaultFileKind::from_path(&entry_path).is_some()
         }
@@ -365,34 +390,35 @@ fn apply_note_ids(entries: &mut [CatalogEntry], assignments: &HashMap<VaultPath,
         }
     }
 }
-fn scan_entries(root: &Path, directory: &Path) -> io::Result<Vec<CatalogEntry>> {
-    let mut items = Vec::new();
-    for entry in fs::read_dir(directory)? {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(_) => continue,
-        };
-        let path = entry.path();
-        let file_type = match entry.file_type() {
-            Ok(file_type) => file_type,
-            Err(_) => continue,
-        };
-        if file_type.is_symlink() {
-            continue;
-        }
-        if file_type.is_dir() {
-            if path.file_name().is_some_and(|name| name.to_string_lossy().starts_with('.')) {
-                continue;
-            }
-            let children = scan_entries(root, &path).unwrap_or_default();
-            items.push(CatalogEntry::Folder(Box::new(CatalogFolder { name: path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default(), absolute_path: path, children })));
-        } else if file_type.is_file() && VaultFileKind::from_path(&path).is_some() {
-            if let Ok(note) = catalog_note(root, &path) {
-                items.push(CatalogEntry::Note(Box::new(note)));
-            }
-        }
+fn scan_entries(root: &Path, directory: &Path, progress: &ScanProgress) -> io::Result<Vec<CatalogEntry>> {
+    if progress.is_cancelled() {
+        return Ok(Vec::new());
     }
-    Ok(items)
+    let entries = directory_entries(directory)?;
+    Ok(entries.into_par_iter().filter_map(|(path, file_type)| scan_entry(root, path, file_type, progress)).collect())
+}
+fn directory_entries(directory: &Path) -> io::Result<Vec<(PathBuf, fs::FileType)>> {
+    Ok(fs::read_dir(directory)?.filter_map(|entry| entry.ok().and_then(|entry| entry.file_type().ok().map(|file_type| (entry.path(), file_type)))).collect())
+}
+fn is_hidden(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| name.to_string_lossy().starts_with('.'))
+}
+fn scan_entry(root: &Path, path: PathBuf, file_type: fs::FileType, progress: &ScanProgress) -> Option<CatalogEntry> {
+    if file_type.is_symlink() {
+        None
+    } else if file_type.is_dir() {
+        if is_hidden(&path) {
+            return None;
+        }
+        let children = scan_entries(root, &path, progress).unwrap_or_default();
+        Some(CatalogEntry::Folder(Box::new(CatalogFolder { name: path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default(), absolute_path: path, children })))
+    } else if file_type.is_file() && VaultFileKind::from_path(&path).is_some() {
+        let note = catalog_note(root, &path).ok()?;
+        progress.documents.fetch_add(1, Ordering::Relaxed);
+        Some(CatalogEntry::Note(Box::new(note)))
+    } else {
+        None
+    }
 }
 fn catalog_note(root: &Path, path: &Path) -> io::Result<CatalogNote> {
     let kind = VaultFileKind::from_path(path).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "unsupported vault document"))?;
@@ -442,8 +468,8 @@ fn read_frontmatter(path: &Path) -> io::Result<(Option<Frontmatter>, usize)> {
     if prefix != b"---" && !prefix.starts_with(b"---\n") && !prefix.starts_with(b"---\r\n") {
         return Ok((None, 0));
     }
-    let file = File::open(path)?;
-    let mut lines = BufReader::new(file).lines();
+    probe.seek(SeekFrom::Start(0))?;
+    let mut lines = BufReader::new(probe).lines();
     let Some(first) = lines.next() else {
         return Ok((None, 0));
     };

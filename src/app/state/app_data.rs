@@ -26,13 +26,12 @@ pub struct StructuredDocumentState {
     pub canvas: CanvasViewState,
     pub(crate) parse_key: Option<(NoteId, u64, u64)>,
     pub(crate) last_vault_poll: std::time::Instant,
-    pub(crate) vault_signature: u64,
     pub(crate) base_worker: super::structured::BaseWorker,
 }
 
 impl StructuredDocumentState {
     pub(crate) fn new(now: std::time::Instant) -> Self {
-        Self { base: BaseViewState::default(), canvas: CanvasViewState::default(), parse_key: None, last_vault_poll: now, vault_signature: 0, base_worker: super::structured::BaseWorker::new() }
+        Self { base: BaseViewState::default(), canvas: CanvasViewState::default(), parse_key: None, last_vault_poll: now, base_worker: super::structured::BaseWorker::new() }
     }
 }
 
@@ -661,6 +660,8 @@ pub struct VaultState {
     pub target_folder: Option<PathBuf>,
     pub sort_mode: SortMode,
     pub cut_buffer: Option<CutItem>,
+    note_positions: HashMap<NoteId, usize>,
+    pub(crate) scan: Option<VaultScan>,
 }
 
 impl VaultState {
@@ -679,10 +680,25 @@ impl VaultState {
             target_folder: None,
             sort_mode: SortMode::default(),
             cut_buffer: None,
+            note_positions: HashMap::new(),
+            scan: None,
         }
     }
     pub(crate) fn replace(&mut self, vault: crate::vault::Vault) {
         self.inner = vault;
+    }
+    pub(crate) fn reindex_notes(&mut self) {
+        self.note_positions = self.notes.iter().enumerate().map(|(index, note)| (note.id, index)).collect();
+    }
+    pub fn note_position(&self, id: NoteId) -> Option<usize> {
+        if self.note_positions.len() == self.notes.len() {
+            self.note_positions.get(&id).copied().filter(|&index| self.notes.get(index).is_some_and(|note| note.id == id))
+        } else {
+            self.notes.iter().position(|note| note.id == id)
+        }
+    }
+    pub fn note_by_id(&self, id: NoteId) -> Option<&Note> {
+        self.note_position(id).map(|index| &self.notes[index])
     }
 }
 
@@ -917,11 +933,36 @@ pub struct ImageService {
     pub image_states: HashMap<String, ImageState>,
     pub(crate) render_epoch: u64,
     pub(crate) protocol_bytes: usize,
+    pub placements: ImagePlacements,
 }
 
 impl ImageService {
     pub(crate) fn new(worker: ImageWorkerService, picker: Option<Picker>) -> Self {
-        Self { worker, picker, image_states: HashMap::new(), render_epoch: 0, protocol_bytes: 0 }
+        Self { worker, picker, image_states: HashMap::new(), render_epoch: 0, protocol_bytes: 0, placements: ImagePlacements::default() }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct ImagePlacements {
+    shown: HashSet<u64>,
+    current: HashSet<u64>,
+    pending: bool,
+}
+
+impl ImagePlacements {
+    pub fn begin_frame(&mut self) {
+        self.shown = std::mem::take(&mut self.current);
+    }
+
+    pub fn admit(&mut self, placement: u64) -> bool {
+        self.current.insert(placement);
+        let shown = self.shown.contains(&placement);
+        self.pending |= !shown;
+        shown
+    }
+
+    pub fn take_pending(&mut self) -> bool {
+        std::mem::take(&mut self.pending)
     }
 }
 

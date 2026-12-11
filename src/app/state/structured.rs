@@ -4,7 +4,6 @@ use crate::bases::{BaseFile, BaseRecord, CompiledBase, Corpus, Value};
 use crate::canvas::{CanvasEdge, CanvasEnd, CanvasNode, CanvasNodeKind, CanvasSide};
 use chrono::{DateTime, Local, NaiveDateTime};
 use std::collections::BTreeMap;
-use std::hash::{Hash, Hasher};
 
 struct BaseEvaluationRequest {
     generation: u64,
@@ -130,7 +129,6 @@ impl App {
             crate::vault::VaultFileKind::Canvas => self.refresh_canvas(&source, reset_canvas_selection),
         }
         self.structured.parse_key = Some(parse_key);
-        self.structured.vault_signature = vault_signature(self.vault.root());
     }
 
     fn refresh_base(&mut self, source: &str) {
@@ -714,7 +712,7 @@ impl App {
             CanvasMenuAction::AddFile => {
                 let mut results = self.build_file_picker_results("");
                 for result in &mut results {
-                    if let Some(note) = self.vault.notes.iter().find(|note| note.id == result.note_id) {
+                    if let Some(note) = self.vault.note_by_id(result.note_id) {
                         if !note.kind.is_markdown() {
                             result.display_name = format!("{}.{}", note.title, note.kind.extension());
                         }
@@ -794,7 +792,7 @@ impl App {
     fn canvas_update_file_picker_results(&mut self, query: &str) {
         let mut results = self.build_file_picker_results(query);
         for result in &mut results {
-            if let Some(note) = self.vault.notes.iter().find(|note| note.id == result.note_id) {
+            if let Some(note) = self.vault.note_by_id(result.note_id) {
                 if !note.kind.is_markdown() {
                     result.display_name = format!("{}.{}", note.title, note.kind.extension());
                 }
@@ -861,7 +859,7 @@ impl App {
     }
 
     fn canvas_add_file_node(&mut self, note_id: NoteId, world_position: (i64, i64)) -> bool {
-        let Some(file) = self.vault.notes.iter().find(|note| note.id == note_id).and_then(|note| note.file_path.as_ref()).and_then(|path| path.strip_prefix(self.state.config.notes_path()).ok()).map(|path| path.to_string_lossy().replace('\\', "/")) else {
+        let Some(file) = self.vault.note_by_id(note_id).and_then(|note| note.file_path.as_ref()).and_then(|path| path.strip_prefix(self.state.config.notes_path()).ok()).map(|path| path.to_string_lossy().replace('\\', "/")) else {
             self.state.status_message = Some("Could not resolve that vault file".to_string());
             return false;
         };
@@ -1304,7 +1302,6 @@ impl App {
         if let Some(note_id) = self.current_note().map(|note| note.id) {
             self.structured.parse_key = Some((note_id, self.document.document_generation, self.vault.catalog_generation));
         }
-        self.structured.vault_signature = vault_signature(self.vault.root());
         self.state.status_message = Some(success_message.to_string());
         true
     }
@@ -1351,16 +1348,13 @@ impl App {
             return false;
         }
         let now = self.dependencies.clock.now();
-        if now.saturating_duration_since(self.structured.last_vault_poll) < std::time::Duration::from_millis(750) {
+        if self.is_scanning_vault() || now.saturating_duration_since(self.structured.last_vault_poll) < std::time::Duration::from_millis(750) {
             return false;
         }
         self.structured.last_vault_poll = now;
-        let signature = vault_signature(self.vault.root());
-        if signature == self.structured.vault_signature {
-            return false;
-        }
-        self.reload_on_focus();
-        true
+        let generation = self.vault.catalog_generation;
+        self.request_vault_scan(VaultScanKind::Watch, false);
+        self.vault.catalog_generation != generation
     }
 }
 
@@ -1585,37 +1579,6 @@ fn system_time_to_naive(value: std::time::SystemTime) -> NaiveDateTime {
 
 fn format_yaml_error(error: &serde_yaml::Error) -> String {
     error.location().map_or_else(|| error.to_string(), |location| format!("{} at line {}, column {}", error, location.line(), location.column()))
-}
-
-fn vault_signature(root: &std::path::Path) -> u64 {
-    fn visit(root: &std::path::Path, path: &std::path::Path, hasher: &mut std::collections::hash_map::DefaultHasher) {
-        let Ok(entries) = std::fs::read_dir(path) else {
-            return;
-        };
-        let mut entries = entries.filter_map(Result::ok).collect::<Vec<_>>();
-        entries.sort_by_key(std::fs::DirEntry::file_name);
-        for entry in entries {
-            let path = entry.path();
-            let Ok(file_type) = entry.file_type() else {
-                continue;
-            };
-            if file_type.is_symlink() {
-                continue;
-            }
-            if file_type.is_dir() && !entry.file_name().to_string_lossy().starts_with('.') {
-                visit(root, &path, hasher);
-            } else if file_type.is_file() && crate::vault::VaultFileKind::from_path(&path).is_some() {
-                path.strip_prefix(root).unwrap_or(&path).hash(hasher);
-                if let Ok(metadata) = entry.metadata() {
-                    metadata.len().hash(hasher);
-                    metadata.modified().ok().hash(hasher);
-                }
-            }
-        }
-    }
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    visit(root, root, &mut hasher);
-    hasher.finish()
 }
 
 #[cfg(test)]

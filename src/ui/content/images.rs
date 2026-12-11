@@ -338,8 +338,9 @@ pub(super) fn render_math_block(f: &mut Frame, app: &mut App, view: MathBlockVie
             let image_area = Rect { x: body_x.saturating_add(body_width.saturating_sub(size.width) / 2), y: area.y.saturating_add(1), width: size.width.min(body_width), height: size.height.min(area.height.saturating_sub(1)) }.intersection(view.viewport);
             if image_area.width > 0 && image_area.height > 0 {
                 let state_key = ensure_math_image_state(app, display_math_state_key(view.item_index, image_key), image_key, *size, *raster);
-                if let Some(image_state) = app.images.image_states.get(&state_key) {
-                    f.render_widget(SlicedImage::new(&image_state.image, SignedPosition::from((0, 0))), image_area);
+                let images = &mut app.images;
+                if let Some(image_state) = images.image_states.get(&state_key) {
+                    render_sliced_image(f, &mut images.placements, &state_key, &image_state.image, image_area);
                 }
             }
         }
@@ -372,8 +373,9 @@ pub(super) fn render_inline_math(f: &mut Frame, app: &mut App, item_index: usize
             continue;
         }
         let state_key = ensure_math_image_state(app, inline_math_state_key(item_index, placement.expression_index, *text_row, image_key), image_key, *size, *raster);
-        if let Some(image_state) = app.images.image_states.get(&state_key) {
-            f.render_widget(SlicedImage::new(&image_state.image, SignedPosition::from((0, 0))), area);
+        let images = &mut app.images;
+        if let Some(image_state) = images.image_states.get(&state_key) {
+            render_sliced_image(f, &mut images.placements, &state_key, &image_state.image, area);
         }
     }
 }

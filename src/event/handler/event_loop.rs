@@ -68,7 +68,13 @@ pub fn run_app(terminal: &mut Terminal<CrosstermBackend<Box<dyn io::Write>>>, ap
         let background = app.poll_background();
         needs_render |= background.redraw;
         if needs_render {
+            crossterm::execute!(terminal.backend_mut(), BeginSynchronizedUpdate)?;
             terminal.draw(|f| ui::render(f, app))?;
+            if app.images.placements.take_pending() {
+                terminal.draw(|f| ui::render(f, app))?;
+                app.images.placements.take_pending();
+            }
+            crossterm::execute!(terminal.backend_mut(), EndSynchronizedUpdate)?;
             app.reclaim_memory_if_requested();
             needs_render = false;
             // Rendering can enqueue background work (for example, LaTeX or
@@ -103,6 +109,7 @@ pub(super) fn process_events(_terminal: &mut Terminal<CrosstermBackend<Box<dyn i
                 app.reload_on_focus();
                 app.state.needs_full_clear = true;
             }
+            Event::FocusLost => app.note_focus_lost(),
             Event::Key(key) if key.kind == KeyEventKind::Press => {
                 if handle_key_event(app, key)? {
                     return Ok(true);

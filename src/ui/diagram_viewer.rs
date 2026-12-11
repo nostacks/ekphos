@@ -5,12 +5,10 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Clear, Padding, Paragraph, Wrap},
     Frame,
 };
-use ratatui_image::{
-    sliced::{SignedPosition, SlicedImage, SlicedProtocol},
-    Resize,
-};
+use ratatui_image::{sliced::SlicedProtocol, Resize};
 
 use super::content::{diagram_background, diagram_needs_backdrop, diagram_palette, opaque_rgb};
+use super::image_placement::render_sliced_image;
 use super::panel::full_view_block;
 use crate::app::{App, DiagramViewerState};
 use crate::config::Theme;
@@ -65,8 +63,8 @@ fn render(frame: &mut Frame, app: &mut App, viewer: &mut DiagramViewerState) {
     let message = prepare_frame(app, viewer, &theme);
     match &message {
         None if !viewer.help_visible => {
-            if let Some((_, protocol)) = viewer.frame.as_ref() {
-                frame.render_widget(SlicedImage::new(protocol, SignedPosition::from((0, 0))), canvas);
+            if let Some((key, protocol)) = viewer.frame.as_ref() {
+                render_sliced_image(frame, &mut app.images.placements, &format!("diagram-viewer:{key:?}"), protocol, canvas);
             }
             render_scrollbars(frame, viewer, body, &theme);
         }

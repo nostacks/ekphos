@@ -7,6 +7,7 @@ mod dialogs;
 mod editor;
 mod file_picker;
 mod graph_view;
+mod image_placement;
 mod outline;
 mod panel;
 mod search_dialog;
@@ -56,17 +57,13 @@ pub use sidebar::{render_sidebar, SidebarView};
 pub use status_bar::render_status_bar;
 
 pub fn render(f: &mut Frame, app: &mut App) {
+    app.images.placements.begin_frame();
     if !app.state.config.transparent_bg {
         let bg = Block::default().style(Style::default().fg(app.state.theme.foreground).bg(app.state.theme.background));
         bg.render(f.area(), f.buffer_mut());
     }
-    let vertical_chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Min(3),    // Main area
-            Constraint::Length(1), // Status bar
-        ])
-        .split(f.area());
+    let status_gap = u16::from(app.state.config.style.is_flat());
+    let vertical_chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Min(3), Constraint::Length(status_gap), Constraint::Length(1)]).split(f.area());
     let main_constraints = main_layout_constraints(app.state.zen_mode, app.state.sidebar_collapsed, app.state.outline_collapsed, app.state.config.effective_sidebar_width_percent(), app.state.config.effective_outline_width_percent());
     let chunks = Layout::default().direction(Direction::Horizontal).constraints(main_constraints).split(vertical_chunks[0]);
     let sidebar_area = render_sidebar(f, SidebarView { theme: &app.state.theme, config: &app.state.config, vault: &app.vault, search: &app.search, focus: app.state.focus, mode: app.editor.mode, minimized: app.is_sidebar_minimized() }, chunks[0]);
@@ -88,7 +85,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
     app.state.sidebar_area = sidebar_area;
     app.state.outline_area = outline.area;
     app.document.outline_state = outline.state;
-    render_status_bar(f, app, vertical_chunks[1]);
+    render_status_bar(f, app, vertical_chunks[2]);
     match app.state.dialog {
         DialogState::Onboarding => render_onboarding_dialog(f, app),
         DialogState::CreateDocument(kind) => render_create_document_dialog(f, app, kind),
@@ -563,14 +560,14 @@ mod tests {
     #[test]
     fn golden_main_view_flat_100x30() {
         let mut fixture = flat_fixture();
-        assert_eq!(fixture.hash(100, 30), 17_762_959_452_409_961_455);
+        assert_eq!(fixture.hash(100, 30), 12_075_759_268_309_190_175);
     }
 
     #[test]
     fn golden_edit_view_flat_80x24() {
         let mut fixture = flat_fixture();
         fixture.app.enter_edit_mode();
-        assert_eq!(fixture.hash(80, 24), 2_813_188_179_757_178_571);
+        assert_eq!(fixture.hash(80, 24), 14_970_783_612_693_574_735);
     }
 
     #[test]

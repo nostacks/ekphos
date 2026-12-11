@@ -569,9 +569,9 @@ pub(super) fn render_inline_image_with_cursor(f: &mut Frame, app: &mut App, item
         f.render_widget(loading, inner_area);
         return;
     }
-    if let Some(state) = app.images.image_states.get(&state_key) {
-        let image_widget = SlicedImage::new(&state.image, SignedPosition::from((0, 0)));
-        f.render_widget(image_widget, inner_area);
+    let images = &mut app.images;
+    if let Some(state) = images.image_states.get(&state_key) {
+        render_sliced_image(f, &mut images.placements, &state_key, &state.image, inner_area);
     } else if !is_remote || load_failed {
         let placeholder = Paragraph::new("  [Image not found]").style(Style::default().fg(error_color).add_modifier(Modifier::ITALIC));
         f.render_widget(placeholder, inner_area);
@@ -649,9 +649,9 @@ pub(super) fn render_inline_thumbnails(f: &mut Frame, app: &mut App, item_index:
         if image_area.width == 0 || image_area.height == 0 || image_size.height == 0 {
             continue;
         }
-        if let Some(state) = app.images.image_states.get(&state_key) {
-            let image_widget = SlicedImage::new(&state.image, SignedPosition::from((0, 0)));
-            f.render_widget(image_widget, image_area);
+        let images = &mut app.images;
+        if let Some(state) = images.image_states.get(&state_key) {
+            render_sliced_image(f, &mut images.placements, &state_key, &state.image, image_area);
         } else if is_pending {
             let loading = Paragraph::new("  ⏳ Loading...").style(Style::default().fg(secondary_color).add_modifier(Modifier::ITALIC));
             f.render_widget(loading, image_area);

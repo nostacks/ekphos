@@ -130,7 +130,7 @@ impl App {
         if self.document.active_note_id == Some(note_id) {
             return self.document.active_document.as_ref().map(DocumentSnapshot::body_arc);
         }
-        let path = self.vault.notes.iter().find(|note| note.id == note_id)?.file_path.as_ref()?;
+        let path = self.vault.note_by_id(note_id)?.file_path.as_ref()?;
         fs::read_to_string(path).ok().map(Arc::from)
     }
     fn hydrate_search_hits(&self, requested: &[(usize, search::SearchHit)]) -> Vec<HydratedSearchResult> {

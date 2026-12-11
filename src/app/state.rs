@@ -206,7 +206,7 @@ impl AppBuilder {
         editor.set_cursor_line_style(Style::default());
         editor.set_selection_style(Style::default().fg(theme.foreground).bg(theme.selection));
         let notes_dir_exists = config.notes_path().exists();
-        let notes_dir_empty = notes_dir_exists && !App::directory_has_notes(&config.notes_path());
+        let notes_dir_empty = notes_dir_exists && !dependencies.background_scans && !App::directory_has_notes(&config.notes_path());
         let (dialog, show_welcome, should_load, target_file) = match self.launch {
             AppLaunch::Configured { first_launch } => {
                 let dialog = if first_launch {
@@ -285,12 +285,8 @@ impl AppBuilder {
             dependencies,
         };
         if should_load {
-            app.load_notes_from_dir();
-            if let Some(target_path) = target_file {
-                app.select_note_by_path(&target_path);
-            } else if let Some(last_path) = read_last_opened_note(&app.dependencies.cache_dir) {
-                app.select_note_by_path(&last_path);
-            }
+            let launch_target = target_file.or_else(|| read_last_opened_note(&app.dependencies.cache_dir));
+            app.start_vault_scan(VaultScanKind::Launch, launch_target);
         }
         app
     }
@@ -312,6 +308,9 @@ mod tasks_state;
 pub use tasks_state::*;
 mod ui_state;
 mod vault;
+mod vault_scan;
+pub use vault_scan::VaultScanStatus;
+pub(crate) use vault_scan::{VaultScan, VaultScanKind};
 fn get_image_cache_dir(cache_dir: &std::path::Path) -> PathBuf {
     let dir = cache_dir.join("images");
     let _ = fs::create_dir_all(&dir);

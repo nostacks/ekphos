@@ -5,6 +5,14 @@ enum SidebarSelection {
     Note(NoteId),
 }
 
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum TreeSortKey {
+    Name(String),
+    NameReversed(std::cmp::Reverse<String>),
+    Time(Option<std::time::SystemTime>),
+    TimeReversed(std::cmp::Reverse<Option<std::time::SystemTime>>),
+}
+
 struct WikiLinkUpdate {
     path: PathBuf,
     original: String,
@@ -65,10 +73,17 @@ impl App {
     }
 
     pub fn load_notes_from_dir(&mut self) {
+        self.vault.scan = None;
         let notes_path = self.state.config.notes_path();
         if !notes_path.exists() {
             let _ = fs::create_dir_all(&notes_path);
         }
+        match crate::vault::Vault::scan(&notes_path) {
+            Ok((vault, catalog)) => self.apply_vault_catalog(vault, catalog),
+            Err(error) => self.show_error_toast(format!("Could not reload vault: {error}")),
+        }
+    }
+    pub(super) fn apply_vault_catalog(&mut self, vault: crate::vault::Vault, catalog: Vec<crate::vault::CatalogEntry>) {
         let selected_note_id = self.current_note().map(|note| note.id);
         let selected_sidebar = self.vault.sidebar_items.get(self.vault.selected_sidebar_index).map(|item| match &item.kind {
             SidebarItemKind::Folder(folder) => SidebarSelection::Folder(folder.path.clone()),
@@ -79,19 +94,13 @@ impl App {
             _ => None,
         };
         let previous_fingerprints: HashMap<NoteId, crate::vault::FileFingerprint> = self.vault.notes.iter().filter_map(|note| self.vault.fingerprint(note.id).map(|fingerprint| (note.id, fingerprint))).collect();
-        let (vault, catalog) = match crate::vault::Vault::scan(&notes_path) {
-            Ok(result) => result,
-            Err(error) => {
-                self.show_error_toast(format!("Could not reload vault: {error}"));
-                return;
-            }
-        };
         self.vault.replace(vault);
         self.vault.catalog_generation = self.vault.catalog_generation.wrapping_add(1);
         self.vault.body_cache.retain_valid(&self.vault.inner);
         let mut previous_notes: HashMap<NoteId, Note> = std::mem::take(&mut self.vault.notes).into_iter().map(|note| (note.id, note)).collect();
         self.vault.file_tree.clear();
         self.vault.file_tree = self.build_tree_from_catalog(catalog, 0);
+        self.vault.reindex_notes();
         for note in &mut self.vault.notes {
             let unchanged = previous_fingerprints.get(&note.id).copied() == self.vault.inner.fingerprint(note.id);
             if unchanged {
@@ -197,7 +206,7 @@ impl App {
         items
     }
     pub fn note_index_for_id(&self, note_id: NoteId) -> Option<usize> {
-        self.vault.notes.iter().position(|note| note.id == note_id)
+        self.vault.note_position(note_id)
     }
 
     #[doc(hidden)]
@@ -309,77 +318,55 @@ impl App {
     pub(super) fn sort_tree(&mut self) {
         let sort_mode = self.vault.sort_mode;
         let folders_first = self.state.config.folders_first;
-        Self::sort_tree_items(&mut self.vault.file_tree, &self.vault.notes, sort_mode, folders_first);
+        let mut file_tree = std::mem::take(&mut self.vault.file_tree);
+        Self::sort_tree_items(&mut file_tree, &self.vault, sort_mode, folders_first);
+        self.vault.file_tree = file_tree;
     }
-    pub(super) fn sort_tree_items(items: &mut [FileTreeItem], notes: &[Note], sort_mode: SortMode, folders_first: bool) {
-        items.sort_by(|a, b| {
-            if folders_first {
-                let is_folder_a = matches!(a, FileTreeItem::Folder(_));
-                let is_folder_b = matches!(b, FileTreeItem::Folder(_));
-                match (is_folder_a, is_folder_b) {
-                    (true, false) => return std::cmp::Ordering::Less,
-                    (false, true) => return std::cmp::Ordering::Greater,
-                    _ => {}
-                }
-            }
-            Self::compare_items(a, b, notes, sort_mode)
-        });
+    pub(super) fn sort_tree_items(items: &mut [FileTreeItem], vault: &VaultState, sort_mode: SortMode, folders_first: bool) {
+        items.sort_by_cached_key(|item| (folders_first && !matches!(item, FileTreeItem::Folder(_)), Self::tree_sort_key(item, vault, sort_mode)));
         for item in items.iter_mut() {
             if let FileTreeItem::Folder(folder) = item {
-                Self::sort_tree_items(&mut folder.children, notes, sort_mode, folders_first);
+                Self::sort_tree_items(&mut folder.children, vault, sort_mode, folders_first);
             }
         }
     }
-    pub(super) fn compare_items(a: &FileTreeItem, b: &FileTreeItem, notes: &[Note], sort_mode: SortMode) -> std::cmp::Ordering {
+    fn tree_sort_key(item: &FileTreeItem, vault: &VaultState, sort_mode: SortMode) -> TreeSortKey {
+        let note = match item {
+            FileTreeItem::Note { note_id, .. } => vault.note_by_id(*note_id),
+            FileTreeItem::Folder(_) => None,
+        };
+        let folder_metadata = || match item {
+            FileTreeItem::Folder(folder) => fs::metadata(&folder.path).ok(),
+            FileTreeItem::Note { .. } => None,
+        };
         match sort_mode {
-            SortMode::NameAsc => {
-                let name_a = Self::get_tree_item_name(a, notes);
-                let name_b = Self::get_tree_item_name(b, notes);
-                name_a.to_lowercase().cmp(&name_b.to_lowercase())
+            SortMode::NameAsc | SortMode::NameDesc => {
+                let name = match item {
+                    FileTreeItem::Folder(folder) => folder.name.to_lowercase(),
+                    FileTreeItem::Note { .. } => note.map(|note| note.title.to_lowercase()).unwrap_or_default(),
+                };
+                if sort_mode == SortMode::NameAsc {
+                    TreeSortKey::Name(name)
+                } else {
+                    TreeSortKey::NameReversed(std::cmp::Reverse(name))
+                }
             }
-            SortMode::NameDesc => {
-                let name_a = Self::get_tree_item_name(a, notes);
-                let name_b = Self::get_tree_item_name(b, notes);
-                name_b.to_lowercase().cmp(&name_a.to_lowercase())
+            SortMode::ModifiedOldest | SortMode::ModifiedNewest => {
+                let time = note.map_or_else(|| folder_metadata().and_then(|metadata| metadata.modified().ok()), |note| note.modified_time);
+                if sort_mode == SortMode::ModifiedOldest {
+                    TreeSortKey::Time(time)
+                } else {
+                    TreeSortKey::TimeReversed(std::cmp::Reverse(time))
+                }
             }
-            SortMode::ModifiedOldest => {
-                let time_a = Self::get_tree_item_modified(a, notes);
-                let time_b = Self::get_tree_item_modified(b, notes);
-                time_a.cmp(&time_b)
+            SortMode::CreatedOldest | SortMode::CreatedNewest => {
+                let time = note.map_or_else(|| folder_metadata().and_then(|metadata| metadata.created().ok()), |note| note.created_time);
+                if sort_mode == SortMode::CreatedOldest {
+                    TreeSortKey::Time(time)
+                } else {
+                    TreeSortKey::TimeReversed(std::cmp::Reverse(time))
+                }
             }
-            SortMode::ModifiedNewest => {
-                let time_a = Self::get_tree_item_modified(a, notes);
-                let time_b = Self::get_tree_item_modified(b, notes);
-                time_b.cmp(&time_a)
-            }
-            SortMode::CreatedOldest => {
-                let time_a = Self::get_tree_item_created(a, notes);
-                let time_b = Self::get_tree_item_created(b, notes);
-                time_a.cmp(&time_b)
-            }
-            SortMode::CreatedNewest => {
-                let time_a = Self::get_tree_item_created(a, notes);
-                let time_b = Self::get_tree_item_created(b, notes);
-                time_b.cmp(&time_a)
-            }
-        }
-    }
-    pub(super) fn get_tree_item_name<'b>(item: &'b FileTreeItem, notes: &'b [Note]) -> &'b str {
-        match item {
-            FileTreeItem::Folder(folder) => &folder.name,
-            FileTreeItem::Note { note_id, .. } => notes.iter().find(|note| note.id == *note_id).map(|note| note.title.as_str()).unwrap_or(""),
-        }
-    }
-    pub(super) fn get_tree_item_modified(item: &FileTreeItem, notes: &[Note]) -> Option<std::time::SystemTime> {
-        match item {
-            FileTreeItem::Folder(folder) => fs::metadata(&folder.path).ok().and_then(|m| m.modified().ok()),
-            FileTreeItem::Note { note_id, .. } => notes.iter().find(|note| note.id == *note_id).and_then(|note| note.modified_time),
-        }
-    }
-    pub(super) fn get_tree_item_created(item: &FileTreeItem, notes: &[Note]) -> Option<std::time::SystemTime> {
-        match item {
-            FileTreeItem::Folder(folder) => fs::metadata(&folder.path).ok().and_then(|m| m.created().ok()),
-            FileTreeItem::Note { note_id, .. } => notes.iter().find(|note| note.id == *note_id).and_then(|note| note.created_time),
         }
     }
 
@@ -396,8 +383,9 @@ impl App {
         let root_expanded = self.vault.folder_states.get(&notes_path).copied().unwrap_or(true); // Root expanded by default
         self.vault.sidebar_items.push(SidebarItem { kind: SidebarItemKind::Folder(Box::new(SidebarFolder { path: notes_path, expanded: root_expanded })), depth: 0, display_name: root_name });
         if root_expanded {
-            let tree_clone = self.vault.file_tree.clone();
-            self.flatten_tree_into_sidebar(&tree_clone, 1); // Start at depth 1
+            let file_tree = std::mem::take(&mut self.vault.file_tree);
+            self.flatten_tree_into_sidebar(&file_tree, 1);
+            self.vault.file_tree = file_tree;
         }
     }
     pub(super) fn flatten_tree_into_sidebar(&mut self, items: &[FileTreeItem], depth_offset: usize) {
@@ -410,7 +398,7 @@ impl App {
                     }
                 }
                 FileTreeItem::Note { note_id, depth } => {
-                    if self.vault.notes.iter().any(|note| note.id == *note_id) {
+                    if self.vault.note_position(*note_id).is_some() {
                         self.vault.sidebar_items.push(SidebarItem { kind: SidebarItemKind::Note { note_id: *note_id }, depth: *depth + depth_offset, display_name: String::new() });
                     }
                 }
@@ -497,7 +485,7 @@ impl App {
         self.load_notes_from_dir();
         for (idx, item) in self.vault.sidebar_items.iter().enumerate() {
             if let SidebarItemKind::Note { note_id } = &item.kind {
-                if self.vault.notes.iter().any(|note| note.id == *note_id && note.file_path.as_deref() == Some(file_path.as_path())) {
+                if self.vault.note_by_id(*note_id).is_some_and(|note| note.file_path.as_deref() == Some(file_path.as_path())) {
                     self.vault.selected_sidebar_index = idx;
                     self.vault.selected_note = self.note_index_for_id(*note_id).unwrap_or(0);
                     break;
@@ -549,7 +537,7 @@ impl App {
             match &item.kind {
                 SidebarItemKind::Folder(folder) => Some(folder.path.clone()),
                 SidebarItemKind::Note { note_id } => {
-                    if let Some(note) = self.vault.notes.iter().find(|note| note.id == *note_id) {
+                    if let Some(note) = self.vault.note_by_id(*note_id) {
                         if let Some(ref file_path) = note.file_path {
                             return file_path.parent().map(|p| p.to_path_buf());
                         }
@@ -582,7 +570,7 @@ impl App {
 
     pub fn delete_current_note(&mut self) -> bool {
         let path = self.vault.sidebar_items.get(self.vault.selected_sidebar_index).and_then(|item| match item.kind {
-            SidebarItemKind::Note { note_id } => self.vault.notes.iter().find(|note| note.id == note_id).and_then(|note| note.file_path.clone()),
+            SidebarItemKind::Note { note_id } => self.vault.note_by_id(note_id).and_then(|note| note.file_path.clone()),
             SidebarItemKind::Folder(_) => None,
         });
         let Some(path) = path else {
@@ -685,7 +673,7 @@ impl App {
         let new_name_owned = new_name.to_string();
         for (idx, item) in self.vault.sidebar_items.iter().enumerate() {
             if let SidebarItemKind::Note { note_id } = &item.kind {
-                if self.vault.notes.iter().any(|note| note.id == *note_id && note.title == new_name_owned) {
+                if self.vault.note_by_id(*note_id).is_some_and(|note| note.title == new_name_owned) {
                     self.vault.selected_sidebar_index = idx;
                     self.vault.selected_note = self.note_index_for_id(*note_id).unwrap_or(0);
                     break;
@@ -776,16 +764,14 @@ impl App {
         if let Some(item) = self.vault.sidebar_items.get(self.vault.selected_sidebar_index) {
             match &item.kind {
                 SidebarItemKind::Note { note_id } => {
-                    if let Some(note) = self.vault.notes.iter().find(|note| note.id == *note_id) {
-                        if let Some(ref path) = note.file_path {
-                            if let Err(error) = self.ensure_existing_path_in_vault(path, false) {
-                                self.state.status_message = Some(error);
-                                return false;
-                            }
-                            self.vault.cut_buffer = Some(CutItem::Note { source_path: path.clone(), title: note.title.clone() });
-                            self.state.status_message = Some(format!("Cut: {}", note.title));
-                            return true;
+                    if let Some((path, title)) = self.vault.note_by_id(*note_id).and_then(|note| note.file_path.clone().map(|path| (path, note.title.clone()))) {
+                        if let Err(error) = self.ensure_existing_path_in_vault(&path, false) {
+                            self.state.status_message = Some(error);
+                            return false;
                         }
+                        self.state.status_message = Some(format!("Cut: {title}"));
+                        self.vault.cut_buffer = Some(CutItem::Note { source_path: path, title });
+                        return true;
                     }
                 }
                 SidebarItemKind::Folder(folder) => {
@@ -830,7 +816,7 @@ impl App {
                     return folder.path.clone();
                 }
                 SidebarItemKind::Note { note_id } => {
-                    if let Some(note) = self.vault.notes.iter().find(|note| note.id == *note_id) {
+                    if let Some(note) = self.vault.note_by_id(*note_id) {
                         if let Some(ref file_path) = note.file_path {
                             if let Some(parent) = file_path.parent() {
                                 return parent.to_path_buf();
@@ -875,7 +861,7 @@ impl App {
         self.load_notes_from_dir();
         for (idx, item) in self.vault.sidebar_items.iter().enumerate() {
             if let SidebarItemKind::Note { note_id } = &item.kind {
-                if let Some(note) = self.vault.notes.iter().find(|note| note.id == *note_id) {
+                if let Some(note) = self.vault.note_by_id(*note_id) {
                     if note.file_path.as_ref() == Some(&dest_path) {
                         self.vault.selected_sidebar_index = idx;
                         self.vault.selected_note = self.note_index_for_id(*note_id).unwrap_or(0);
