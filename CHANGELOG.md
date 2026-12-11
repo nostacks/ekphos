@@ -4,6 +4,13 @@ Notable Ekphos changes are summarized here. The in-app “What’s new” dialog
 
 ## [Unreleased]
 
+## [0.60.40] - 2026-12-11
+
+### Summary
+
+- Added tree lines to the sidebar and outline that show which folder each note is in and where each folder ends. Turn them off with `show_tree_lines = false`.
+- Fixed `ekphos <path>` saving that folder as `notes_dir`, which made a later `ekphos` with no path open it. `Ctrl+Shift+R` also no longer switches away from a folder opened by path.
+
 ## [0.60.30] - 2026-12-11
 
 ### Summary
@@ -79,7 +86,8 @@ Ekphos is now part of nostacks, a software lab founded by Ekphos’s creator. Ek
 
 - Improved terminal compatibility and packaging across supported platforms.
 
-[Unreleased]: https://github.com/nostacks/ekphos/compare/v0.60.30...HEAD
+[Unreleased]: https://github.com/nostacks/ekphos/compare/v0.60.40...HEAD
+[0.60.40]: https://github.com/nostacks/ekphos/releases/tag/v0.60.40
 [0.60.30]: https://github.com/nostacks/ekphos/releases/tag/v0.60.30
 [0.60.20]: https://github.com/nostacks/ekphos/releases/tag/v0.60.20
 [0.60.10]: https://github.com/nostacks/ekphos/releases/tag/v0.60.10
