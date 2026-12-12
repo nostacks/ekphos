@@ -528,7 +528,7 @@ impl App {
             }
             if let Some(wiki_path) = self.get_wiki_path_for_note(idx) {
                 if wiki_path.to_lowercase() == note_target.to_lowercase() || note.title.to_lowercase() == note_target.to_lowercase() {
-                    let body = if self.document.active_note_id == Some(note.id) { self.document.active_document.as_ref().map(DocumentSnapshot::body_arc) } else { self.vault.load_body(note.id).ok() };
+                    let body = self.read_cached_or_plain_body(note.id);
                     let Some(body) = body else {
                         break;
                     };

@@ -11,6 +11,7 @@ struct BaseEvaluationRequest {
     view_index: usize,
     root: PathBuf,
     notes: Vec<Note>,
+    unlocked_bodies: HashMap<NoteId, Arc<str>>,
     now: NaiveDateTime,
 }
 
@@ -44,11 +45,11 @@ impl BaseWorker {
         Self { command_sender, result_receiver, generation, next_generation: 0, thread }
     }
 
-    fn request(&mut self, definition: BaseFile, view_index: usize, root: PathBuf, notes: Vec<Note>, now: NaiveDateTime) -> Result<u64, String> {
+    fn request(&mut self, definition: BaseFile, view_index: usize, root: PathBuf, notes: Vec<Note>, unlocked_bodies: HashMap<NoteId, Arc<str>>, now: NaiveDateTime) -> Result<u64, String> {
         self.next_generation = self.next_generation.wrapping_add(1).max(1);
         let generation = self.next_generation;
         self.generation.store(generation, Ordering::Release);
-        self.command_sender.send(BaseWorkerCommand::Evaluate(Box::new(BaseEvaluationRequest { generation, definition, view_index, root, notes, now }))).map_err(|_| "Could not start Base evaluation".to_string())?;
+        self.command_sender.send(BaseWorkerCommand::Evaluate(Box::new(BaseEvaluationRequest { generation, definition, view_index, root, notes, unlocked_bodies, now }))).map_err(|_| "Could not start Base evaluation".to_string())?;
         Ok(generation)
     }
 
@@ -83,7 +84,7 @@ fn base_worker_loop(receiver: std::sync::mpsc::Receiver<BaseWorkerCommand>, send
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
             }
         }
-        let Some(corpus) = build_base_corpus(&request.root, &request.notes, request.generation, &generation) else {
+        let Some(corpus) = build_base_corpus(&request.root, &request.notes, &request.unlocked_bodies, request.generation, &generation) else {
             continue;
         };
         let compiled = CompiledBase::compile(request.definition);
@@ -112,9 +113,13 @@ impl App {
             self.structured.canvas = CanvasViewState::default();
             return;
         };
-        if kind.is_markdown() {
+        if kind.is_markdown() || self.current_note_is_locked() {
             self.structured.base_worker.cancel();
             self.structured.parse_key = None;
+            if self.current_note_is_locked() {
+                self.structured.base = BaseViewState::default();
+                self.structured.canvas = CanvasViewState::default();
+            }
             return;
         }
         let parse_key = (note_id, self.document.document_generation, self.vault.catalog_generation);
@@ -143,7 +148,8 @@ impl App {
         };
         let view_count = definition.views.len();
         let view_index = view_index.min(view_count.saturating_sub(1));
-        let request = self.structured.base_worker.request(definition, view_index, self.vault.root().to_path_buf(), self.vault.notes.clone(), Local::now().naive_local());
+        let unlocked = self.unlocked_encrypted_bodies();
+        let request = self.structured.base_worker.request(definition, view_index, self.vault.root().to_path_buf(), self.vault.notes.clone(), unlocked, Local::now().naive_local());
         self.structured.base = match request {
             Ok(request_generation) => BaseViewState { view_index, view_count, loading: true, request_generation, ..BaseViewState::default() },
             Err(error) => BaseViewState { error: Some(error), view_index, view_count, ..BaseViewState::default() },
@@ -1471,7 +1477,7 @@ fn push_bounded_history(history: &mut Vec<crate::canvas::Canvas>, document: crat
     history.push(document);
 }
 
-fn build_base_corpus(root: &std::path::Path, notes: &[Note], request_generation: u64, generation: &AtomicU64) -> Option<Corpus> {
+fn build_base_corpus(root: &std::path::Path, notes: &[Note], unlocked_bodies: &HashMap<NoteId, Arc<str>>, request_generation: u64, generation: &AtomicU64) -> Option<Corpus> {
     let mut records = Vec::with_capacity(notes.len());
     for note in notes {
         if generation.load(Ordering::Acquire) != request_generation {
@@ -1490,7 +1496,8 @@ fn build_base_corpus(root: &std::path::Path, notes: &[Note], request_generation:
         let mut tags = Vec::new();
         let mut links = Vec::new();
         if note.kind.is_markdown() {
-            if let Ok(body) = std::fs::read_to_string(path) {
+            let body_opt: Option<String> = if note.encrypted { unlocked_bodies.get(&note.id).map(|body| body.to_string()) } else { std::fs::read_to_string(path).ok().filter(|body| !crate::crypto::is_encrypted_content(body)) };
+            if let Some(body) = body_opt {
                 let (frontmatter, frontmatter_end) = crate::vault::Frontmatter::parse(&body);
                 if let Some(frontmatter) = frontmatter {
                     if let Some(title) = frontmatter.title {

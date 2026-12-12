@@ -24,6 +24,7 @@ impl App {
         let tasks_changed = self.poll_task_scan();
         let cleared = std::mem::take(&mut self.state.needs_full_clear);
         let toast_changed = self.tick_toast();
+        let auto_locked = self.check_auto_lock();
         let redraw = scan_changed
             || base_changed
             || structured_changed
@@ -37,10 +38,12 @@ impl App {
             || highlight_changed
             || tasks_changed
             || cleared
-            || toast_changed;
+            || toast_changed
+            || auto_locked;
         let highlight_work = self.has_highlight_work();
         let base_work = self.base_evaluation_pending();
         let structured_work = self.editor.mode == Mode::Normal && self.active_document_kind() == Some(crate::vault::VaultFileKind::Base);
+        let auto_lock_interval = self.auto_lock_poll_interval();
         let has_work = self.is_scanning_vault()
             || structured_work
             || base_work
@@ -52,8 +55,9 @@ impl App {
             || self.graph_has_background_work()
             || self.tasks.loading
             || highlight_work
-            || self.state.toast.is_some();
-        let poll_timeout = if highlight_work || base_work {
+            || self.state.toast.is_some()
+            || auto_lock_interval.is_some();
+        let mut poll_timeout = if highlight_work || base_work {
             std::time::Duration::from_millis(1)
         } else if self.is_launch_scanning() {
             std::time::Duration::from_millis(16)
@@ -61,9 +65,14 @@ impl App {
             std::time::Duration::from_millis(33)
         } else if structured_work {
             std::time::Duration::from_millis(250)
+        } else if let Some(interval) = auto_lock_interval {
+            interval
         } else {
             std::time::Duration::from_millis(100)
         };
+        if let Some(interval) = auto_lock_interval {
+            poll_timeout = poll_timeout.min(interval);
+        }
         BackgroundActivity { redraw, has_work, poll_timeout }
     }
 

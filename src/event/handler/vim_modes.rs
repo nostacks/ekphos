@@ -546,6 +546,27 @@ pub(super) fn execute_vim_command(app: &mut App, command: Command) {
         Command::ForceQuit => {
             app.cancel_edit();
         }
+        Command::Encrypt => {
+            app.encrypt_current_note_action();
+        }
+        Command::Decrypt => {
+            app.decrypt_current_note_action();
+        }
+        Command::Lock => {
+            app.lock_vault();
+        }
+        Command::ChangePassword => {
+            if let Some(note) = app.current_note().cloned() {
+                if note.encrypted {
+                    if app.has_unsaved_changes() && !app.save_edit_in_place() {
+                        return;
+                    }
+                    app.open_set_password_dialog(crate::app::SetPasswordAction::ChangeNotePassphrase { note_id: note.id });
+                } else {
+                    app.show_toast("Note is not encrypted", crate::app::ToastKind::Info);
+                }
+            }
+        }
         Command::GoToLine(line) => {
             let target_line = line.saturating_sub(1);
             let total_lines = app.editor.line_count();

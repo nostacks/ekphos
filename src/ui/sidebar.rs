@@ -8,7 +8,7 @@ use ratatui::{
 
 use super::panel::{flat_input_surface, panel_surface, render_panel, PanelFrame, SurfaceKind};
 use super::tree_guides::{plain_indents, tree_guides};
-use crate::app::{CutItem, Focus, Mode, SearchState, SidebarItemKind, VaultState};
+use crate::app::{CutItem, EncryptionState, Focus, Mode, SearchState, SidebarItemKind, VaultState};
 use crate::config::{Config, Theme};
 
 pub struct SidebarView<'a> {
@@ -16,6 +16,7 @@ pub struct SidebarView<'a> {
     pub config: &'a Config,
     pub vault: &'a VaultState,
     pub search: &'a SearchState,
+    pub encryption: &'a EncryptionState,
     pub focus: Focus,
     pub mode: Mode,
     pub minimized: bool,
@@ -74,19 +75,23 @@ pub fn render_sidebar(f: &mut Frame, view: SidebarView<'_>, area: Rect) -> Rect 
                 (Some(CutItem::Folder { source_path, .. }), SidebarItemKind::Folder(folder)) => &folder.path == source_path,
                 _ => false,
             };
-            let (icon, mut style) = match &item.kind {
+            let (icon, icon_color_override, mut style) = match &item.kind {
                 SidebarItemKind::Folder(folder) => {
                     let icon = if folder.expanded { Some("▼ ") } else { Some("▶ ") };
                     let folder_color = if folder.expanded { sidebar_theme.folder_expanded } else { sidebar_theme.folder };
                     let style = if is_selected { Style::default().fg(folder_color).add_modifier(Modifier::BOLD) } else { Style::default().fg(folder_color) };
-                    (icon, style)
+                    (icon, None, style)
                 }
                 SidebarItemKind::Note { note_id } => {
                     let note = view.vault.note_by_id(*note_id);
-                    let icon = match note.map(|note| note.kind) {
-                        Some(crate::vault::VaultFileKind::Base) => Some("▦ "),
-                        Some(crate::vault::VaultFileKind::Canvas) => Some("◇ "),
-                        Some(crate::vault::VaultFileKind::Markdown) | None => None,
+                    let encrypted = note.is_some_and(|note| note.encrypted);
+                    let unlocked = encrypted && !view.encryption.mismatch_notes.contains(note_id) && (view.encryption.note_passphrases.contains_key(note_id) || view.encryption.session_passphrase.is_some());
+                    let enc_color = if unlocked { theme.success } else { theme.warning };
+                    let (icon, icon_color) = match note.map(|note| note.kind) {
+                        Some(crate::vault::VaultFileKind::Base) => (Some("▦ "), encrypted.then_some(enc_color)),
+                        Some(crate::vault::VaultFileKind::Canvas) => (Some("◇ "), encrypted.then_some(enc_color)),
+                        Some(crate::vault::VaultFileKind::Markdown) if encrypted => (Some("◈ "), Some(enc_color)),
+                        Some(crate::vault::VaultFileKind::Markdown) | None => (None, None),
                     };
                     let is_match = is_searching && view.vault.note_position(*note_id).is_some_and(|index| view.search.search_matched_notes.contains(&index));
                     let style = if is_selected {
@@ -96,7 +101,7 @@ pub fn render_sidebar(f: &mut Frame, view: SidebarView<'_>, area: Rect) -> Rect 
                     } else {
                         Style::default().fg(sidebar_theme.item)
                     };
-                    (icon, style)
+                    (icon, icon_color, style)
                 }
             };
             if is_cut {
@@ -107,7 +112,17 @@ pub fn render_sidebar(f: &mut Frame, view: SidebarView<'_>, area: Rect) -> Rect 
                 SidebarItemKind::Folder(_) => item.display_name.as_str(),
             };
             let icon = match icon {
-                Some(icon) => Span::styled(icon, style),
+                Some(icon) => {
+                    let icon_style = icon_color_override.map_or(style, |color| {
+                        let base = Style::default().fg(color);
+                        if is_selected {
+                            base.add_modifier(Modifier::BOLD)
+                        } else {
+                            base
+                        }
+                    });
+                    Span::styled(icon, icon_style)
+                }
                 None if tree_lines && item.depth > 0 => Span::styled("─ ", guide_style),
                 None => Span::raw("  "),
             };
@@ -130,11 +145,7 @@ pub fn render_sidebar(f: &mut Frame, view: SidebarView<'_>, area: Rect) -> Rect 
         let sections = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Length(1), Constraint::Length(1), Constraint::Length(1), Constraint::Min(0)]).split(inner);
         let input_bg = flat_input_surface(theme);
         let input_style = Style::default().bg(input_bg);
-        let search_line = Line::from(vec![
-            Span::styled(" /", Style::default().fg(theme.muted).bg(input_bg)),
-            Span::styled(&view.search.search_query, Style::default().fg(theme.foreground).bg(input_bg)),
-            Span::styled("_", Style::default().fg(search_color).bg(input_bg)),
-        ]);
+        let search_line = Line::from(vec![Span::styled(" /", Style::default().fg(theme.muted).bg(input_bg)), Span::styled(&view.search.search_query, Style::default().fg(theme.foreground).bg(input_bg)), Span::styled("_", Style::default().fg(search_color).bg(input_bg))]);
         let input_lines = vec![Line::default(), search_line, Line::default()];
         f.render_widget(Paragraph::new(input_lines).style(input_style), sections[0]);
         let heading = Line::from(Span::styled(list_label.trim().to_string(), Style::default().fg(theme.muted)));

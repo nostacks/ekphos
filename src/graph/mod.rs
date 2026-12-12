@@ -402,12 +402,19 @@ impl GraphIndex {
 
     /// Incrementally build from a durable per-file extraction cache. Only a
     /// changed file body is resident while Markdown links are extracted.
-    pub fn load_or_build(sources: Vec<GraphSourceFile>, cache_path: &Path, mut cancelled: impl FnMut() -> bool) -> Option<GraphBuildOutcome> {
+    pub fn load_or_build(sources: Vec<GraphSourceFile>, cache_path: &Path, cancelled: impl FnMut() -> bool) -> Option<GraphBuildOutcome> {
+        Self::load_or_build_with_ephemeral(sources, Vec::new(), cache_path, cancelled)
+    }
+
+    /// Incrementally build from the durable cache for plain `sources`, then
+    /// merge in-memory `ephemeral` sources (such as unlocked encrypted notes)
+    /// without ever persisting ephemeral content to disk.
+    pub fn load_or_build_with_ephemeral(sources: Vec<GraphSourceFile>, ephemeral: Vec<(GraphSourceMetadata, std::sync::Arc<str>)>, cache_path: &Path, mut cancelled: impl FnMut() -> bool) -> Option<GraphBuildOutcome> {
         let loaded = load_index_cache(cache_path);
         let cache_valid = loaded.is_some();
         let mut cached: HashMap<String, CachedFileSummary> = loaded.map(|cache| cache.files.into_iter().map(|file| (file.normalized_path.clone(), file)).collect()).unwrap_or_default();
-        let mut metadata = Vec::with_capacity(sources.len());
-        let mut summaries = Vec::with_capacity(sources.len());
+        let mut metadata = Vec::with_capacity(sources.len() + ephemeral.len());
+        let mut summaries = Vec::with_capacity(sources.len() + ephemeral.len());
         let mut reused_files = 0;
         let mut parsed_files = 0;
         for source in sources {
@@ -422,8 +429,9 @@ impl GraphIndex {
                 }
                 _ => {
                     let content = fs::read_to_string(&source.absolute_path).unwrap_or_default();
+                    let targets = if crate::crypto::is_encrypted_content(&content) { Vec::new() } else { extract_wiki_targets(&content) };
                     parsed_files += 1;
-                    CachedFileSummary { normalized_path, fingerprint: source.fingerprint, targets: extract_wiki_targets(&content), tags: source.metadata.tags.clone() }
+                    CachedFileSummary { normalized_path, fingerprint: source.fingerprint, targets, tags: source.metadata.tags.clone() }
                 }
             };
             metadata.push(GraphSourceMetadata { tags: summary.tags.clone(), ..source.metadata });
@@ -432,10 +440,23 @@ impl GraphIndex {
         if cancelled() {
             return None;
         }
-        let index = Self::build_from_summaries(metadata, &summaries);
         if parsed_files > 0 || !cached.is_empty() || !cache_valid {
-            save_index_cache(cache_path, &GraphIndexCache { version: INDEX_CACHE_VERSION, files: summaries });
+            save_index_cache(cache_path, &GraphIndexCache { version: INDEX_CACHE_VERSION, files: summaries.clone() });
         }
+        for (source_meta, content) in ephemeral {
+            if cancelled() {
+                return None;
+            }
+            let normalized_path = normalize_wiki_path(&source_meta.path);
+            let targets = extract_wiki_targets(&content);
+            let summary = CachedFileSummary { normalized_path, fingerprint: GraphFileFingerprint { size: 0, modified_nanos: 0 }, targets, tags: source_meta.tags.clone() };
+            metadata.push(source_meta);
+            summaries.push(summary);
+        }
+        if cancelled() {
+            return None;
+        }
+        let index = Self::build_from_summaries(metadata, &summaries);
         Some(GraphBuildOutcome { index, reused_files, parsed_files })
     }
     fn build_from_summaries(sources: Vec<GraphSourceMetadata>, summaries: &[CachedFileSummary]) -> Self {

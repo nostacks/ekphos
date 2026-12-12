@@ -78,7 +78,13 @@ impl App {
                 self.toggle_folder(path);
             } else if let Some(note_index) = note_index {
                 if self.navigate_to_note(note_index) {
-                    self.state.focus = Focus::Content;
+                    if self.current_note_is_locked() {
+                        if let Some(note_id) = self.current_note().map(|note| note.id) {
+                            self.open_unlock_dialog(UnlockAction::ViewNote { note_id, focus_content: true });
+                        }
+                    } else {
+                        self.state.focus = Focus::Content;
+                    }
                 }
             }
         }

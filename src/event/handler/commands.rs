@@ -28,7 +28,7 @@ pub(super) fn handle_normal_mode(app: &mut App, key: crossterm::event::KeyEvent)
 }
 
 fn handle_structured_document_key(app: &mut App, key: crossterm::event::KeyEvent) -> bool {
-    if app.state.focus != Focus::Content {
+    if app.state.focus != Focus::Content || app.current_note_is_locked() {
         return false;
     }
     match app.active_document_kind() {
@@ -252,7 +252,7 @@ pub(super) fn app_command_available(app: &App, command: AppCommand) -> bool {
             app.state.focus == Focus::Content && app.active_document_kind() == Some(crate::vault::VaultFileKind::Canvas) && !app.canvas_editor_active() && !app.canvas_overlay_active() && !app.canvas_interaction_active()
         }
         AppCommand::FocusNext | AppCommand::FocusPrevious => !app.state.zen_mode,
-        AppCommand::OpenJournal | AppCommand::CreateDocument | AppCommand::CreateFolder | AppCommand::DeleteItem | AppCommand::RenameItem => !app.state.zen_mode,
+        AppCommand::OpenJournal | AppCommand::CreateDocument | AppCommand::CreateFolder | AppCommand::DeleteItem | AppCommand::RenameItem | AppCommand::ToggleEncryption | AppCommand::ChangeEncryptionPassword => !app.state.zen_mode,
         AppCommand::CutItem => !app.state.zen_mode && app.state.focus == Focus::Sidebar,
         AppCommand::PasteItem => !app.state.zen_mode && app.state.focus == Focus::Sidebar && app.vault.cut_buffer.is_some(),
         AppCommand::HistoryBack | AppCommand::HistoryForward => app.state.focus != Focus::Sidebar,
@@ -384,7 +384,11 @@ pub(super) fn execute_app_command(app: &mut App, command: AppCommand) -> bool {
         },
         AppCommand::Activate => match app.state.focus {
             Focus::Content => {
-                if app.active_document_kind() == Some(crate::vault::VaultFileKind::Base) {
+                if app.current_note_is_locked() {
+                    if let Some(note_id) = app.current_note().map(|note| note.id) {
+                        app.open_unlock_dialog(crate::app::UnlockAction::ViewNote { note_id, focus_content: true });
+                    }
+                } else if app.active_document_kind() == Some(crate::vault::VaultFileKind::Base) {
                     app.open_selected_base_row();
                 } else if app.active_document_kind() == Some(crate::vault::VaultFileKind::Canvas) {
                     if app.structured.canvas.selected_edge.is_some() {
@@ -408,7 +412,11 @@ pub(super) fn execute_app_command(app: &mut App, command: AppCommand) -> bool {
         }
         AppCommand::OpenSelected => {
             if app.state.focus == Focus::Content {
-                if app.active_document_kind() == Some(crate::vault::VaultFileKind::Base) {
+                if app.current_note_is_locked() {
+                    if let Some(note_id) = app.current_note().map(|note| note.id) {
+                        app.open_unlock_dialog(crate::app::UnlockAction::ViewNote { note_id, focus_content: true });
+                    }
+                } else if app.active_document_kind() == Some(crate::vault::VaultFileKind::Base) {
                     app.open_selected_base_row();
                 } else if app.active_document_kind() == Some(crate::vault::VaultFileKind::Canvas) {
                     app.open_selected_canvas_node();
@@ -442,7 +450,11 @@ pub(super) fn execute_app_command(app: &mut App, command: AppCommand) -> bool {
         }
         AppCommand::ToggleCanvasShortcuts => app.canvas_toggle_shortcuts(),
         AppCommand::ContentAction => {
-            if app.active_document_kind() == Some(crate::vault::VaultFileKind::Base) {
+            if app.current_note_is_locked() {
+                if let Some(note_id) = app.current_note().map(|note| note.id) {
+                    app.open_unlock_dialog(crate::app::UnlockAction::ViewNote { note_id, focus_content: true });
+                }
+            } else if app.active_document_kind() == Some(crate::vault::VaultFileKind::Base) {
                 app.open_selected_base_row();
             } else if app.active_document_kind() == Some(crate::vault::VaultFileKind::Canvas) {
                 if app.structured.canvas.selected_edge.is_some() {
@@ -539,6 +551,19 @@ pub(super) fn execute_app_command(app: &mut App, command: AppCommand) -> bool {
         AppCommand::CancelCut => app.clear_cut_buffer(),
         AppCommand::ShrinkPanel => app.resize_focused_panel(-Config::PANEL_RESIZE_STEP_PERCENT),
         AppCommand::GrowPanel => app.resize_focused_panel(Config::PANEL_RESIZE_STEP_PERCENT),
+        AppCommand::ToggleEncryption => app.toggle_encryption_for_selection(),
+        AppCommand::LockVault => app.lock_vault(),
+        AppCommand::ChangeEncryptionPassword => {
+            if let Some(note) = app.current_note().cloned() {
+                if !note.encrypted {
+                    app.show_toast("Note is not encrypted", crate::app::ToastKind::Info);
+                } else if app.is_note_unlocked(note.id) {
+                    app.open_set_password_dialog(crate::app::SetPasswordAction::ChangeNotePassphrase { note_id: note.id });
+                } else {
+                    app.open_unlock_dialog(crate::app::UnlockAction::ChangePassphrase { note_id: note.id });
+                }
+            }
+        }
         AppCommand::InsertTask | AppCommand::ToggleEditorFold => {}
     }
     false

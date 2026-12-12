@@ -19,6 +19,9 @@ pub struct ContentSearchSource {
     pub note_id: NoteId,
     pub title: Box<str>,
     pub absolute_path: PathBuf,
+    /// Optional decrypted body held strictly in memory for unlocked encrypted
+    /// notes so search never writes encrypted content to disk caches.
+    pub in_memory_body: Option<Arc<str>>,
 }
 
 /// A compact, non-hydrated result. Titles and snippets remain in the catalog
@@ -224,15 +227,23 @@ where
         if is_cancelled() {
             return None;
         }
-        body.clear();
-        let Ok(mut file) = File::open(&source.absolute_path) else {
-            continue;
+        let text: &str = if let Some(ref mem_body) = source.in_memory_body {
+            mem_body.as_ref()
+        } else {
+            body.clear();
+            let Ok(mut file) = File::open(&source.absolute_path) else {
+                continue;
+            };
+            if file.read_to_string(&mut body).is_err() {
+                continue;
+            }
+            if crate::crypto::is_encrypted_content(&body) {
+                continue;
+            }
+            body.as_str()
         };
-        if file.read_to_string(&mut body).is_err() {
-            continue;
-        }
         let title_matches = case_insensitive_position(&source.title, &query_lower).is_some();
-        for (line_number, line) in body.lines().enumerate() {
+        for (line_number, line) in text.lines().enumerate() {
             if is_cancelled() {
                 return None;
             }
@@ -319,7 +330,7 @@ mod tests {
         let other = root.join("other.md");
         fs::write(&alpha, "αlpha at start\nprefix αlpha suffix\n").unwrap();
         fs::write(&other, "some αlpha later\n").unwrap();
-        let sources = vec![ContentSearchSource { note_id: NoteId::new(1), title: "αlpha".into(), absolute_path: alpha.clone() }, ContentSearchSource { note_id: NoteId::new(2), title: "Other".into(), absolute_path: other.clone() }];
+        let sources = vec![ContentSearchSource { note_id: NoteId::new(1), title: "αlpha".into(), absolute_path: alpha.clone(), in_memory_body: None }, ContentSearchSource { note_id: NoteId::new(2), title: "Other".into(), absolute_path: other.clone(), in_memory_body: None }];
         let index_sources = vec![
             SearchSource { note_id: NoteId::new(1), relative_path: "alpha.md".into(), absolute_path: alpha, fingerprint: SearchFileFingerprint { size: 1, modified_nanos: 1 } },
             SearchSource { note_id: NoteId::new(2), relative_path: "other.md".into(), absolute_path: other, fingerprint: SearchFileFingerprint { size: 1, modified_nanos: 1 } },
@@ -344,7 +355,7 @@ mod tests {
         let nested = root.join("nested/Other.md");
         fs::write(&alpha, "alpha exact\nalphabet prefix\nxalpha substring\n東京 unicode\ncafé composed\n").unwrap();
         fs::write(&nested, "later alpha occurrence\n東京駅 prefix\n").unwrap();
-        let sources = vec![ContentSearchSource { note_id: NoteId::new(1), title: "Alpha".into(), absolute_path: alpha.clone() }, ContentSearchSource { note_id: NoteId::new(2), title: "Other".into(), absolute_path: nested.clone() }];
+        let sources = vec![ContentSearchSource { note_id: NoteId::new(1), title: "Alpha".into(), absolute_path: alpha.clone(), in_memory_body: None }, ContentSearchSource { note_id: NoteId::new(2), title: "Other".into(), absolute_path: nested.clone(), in_memory_body: None }];
         let index_sources = vec![
             SearchSource { note_id: NoteId::new(1), relative_path: "Alpha.md".into(), absolute_path: alpha, fingerprint: SearchFileFingerprint { size: 1, modified_nanos: 1 } },
             SearchSource { note_id: NoteId::new(2), relative_path: "nested/Other.md".into(), absolute_path: nested, fingerprint: SearchFileFingerprint { size: 1, modified_nanos: 1 } },
@@ -357,7 +368,7 @@ mod tests {
         }
         let many_path = root.join("Many.md");
         fs::write(&many_path, "needle\n".repeat(600)).unwrap();
-        let many = [ContentSearchSource { note_id: NoteId::new(3), title: "Many".into(), absolute_path: many_path.clone() }];
+        let many = [ContentSearchSource { note_id: NoteId::new(3), title: "Many".into(), absolute_path: many_path.clone(), in_memory_body: None }];
         let many_index_source = [SearchSource { note_id: NoteId::new(3), relative_path: "Many.md".into(), absolute_path: many_path, fingerprint: SearchFileFingerprint { size: 1, modified_nanos: 1 } }];
         let many_index = SearchIndex::build_from_loader(&root, &many_index_source, |source| fs::read_to_string(&source.absolute_path).ok().map(Arc::from)).unwrap();
         assert_eq!(search_sources(&many, "needle", None, || false).unwrap().len(), FALLBACK_RESULT_LIMIT);
@@ -372,7 +383,7 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let path = root.join("note.md");
         fs::write(&path, "alpha\nbeta\n").unwrap();
-        let sources: Arc<[ContentSearchSource]> = vec![ContentSearchSource { note_id: NoteId::new(7), title: "Note".into(), absolute_path: path }].into();
+        let sources: Arc<[ContentSearchSource]> = vec![ContentSearchSource { note_id: NoteId::new(7), title: "Note".into(), absolute_path: path, in_memory_body: None }].into();
         let worker = SearchWorker::new();
         worker.submit(1, 4, "alpha".to_string(), Arc::clone(&sources), None);
         worker.submit(2, 4, "beta".to_string(), sources, None);

@@ -21,11 +21,7 @@ fn flat_input_line(theme: &Theme, value: &str, suffix: &str, inner_width: u16) -
     let field_width = (inner_width as usize).saturating_sub(4).clamp(16, 48);
     let content_len = 1 + value.chars().count() + 1 + suffix.chars().count() + 1;
     let trail = " ".repeat(field_width.saturating_sub(content_len));
-    let mut spans = vec![
-        Span::styled(" ", bg_style),
-        Span::styled(value.to_string(), Style::default().fg(theme.foreground).bg(input_bg)),
-        Span::styled("█", Style::default().fg(theme.cursor).bg(input_bg)),
-    ];
+    let mut spans = vec![Span::styled(" ", bg_style), Span::styled(value.to_string(), Style::default().fg(theme.foreground).bg(input_bg)), Span::styled("█", Style::default().fg(theme.cursor).bg(input_bg))];
     if !suffix.is_empty() {
         spans.push(Span::styled(suffix.to_string(), Style::default().fg(theme.info).bg(input_bg)));
     }
@@ -115,6 +111,9 @@ const HELP_SECTIONS: &[HelpSection] = &[
             HelpEntry { commands: &[AppCommand::ToggleZen], description: "Toggle zen mode" },
             HelpEntry { commands: &[AppCommand::ReloadFiles], description: "Reload files from disk" },
             HelpEntry { commands: &[AppCommand::ReloadConfig], description: "Reload config and theme" },
+            HelpEntry { commands: &[AppCommand::ToggleEncryption], description: "Encrypt or decrypt note / folder" },
+            HelpEntry { commands: &[AppCommand::LockVault], description: "Lock unlocked encrypted notes" },
+            HelpEntry { commands: &[AppCommand::ChangeEncryptionPassword], description: "Change password of encrypted note" },
         ],
     },
     HelpSection {
@@ -559,14 +558,7 @@ pub fn render_rename_note_dialog(f: &mut Frame, app: &App) {
     prepare_modal_dialog(f, app.state.config.style, theme, dialog_area, false);
     let block = dialog_block(app.state.config.style, theme, Line::from(" Rename Note "), None, theme.warning, Some(theme.background), false);
     let inner_width = block.inner(dialog_area).width;
-    let content = vec![
-        Line::from(""),
-        Line::from(Span::styled("Enter new name:", Style::default().fg(theme.foreground))),
-        Line::from(""),
-        flat_input_line(theme, &app.state.input_buffer, "", inner_width),
-        Line::from(""),
-        flat_action_hints(theme, &[("Enter", "rename")]),
-    ];
+    let content = vec![Line::from(""), Line::from(Span::styled("Enter new name:", Style::default().fg(theme.foreground))), Line::from(""), flat_input_line(theme, &app.state.input_buffer, "", inner_width), Line::from(""), flat_action_hints(theme, &[("Enter", "rename")])];
     let dialog = Paragraph::new(content).block(block).alignment(Alignment::Center);
     f.render_widget(dialog, dialog_area);
 }
@@ -583,12 +575,7 @@ pub fn render_rename_folder_dialog(f: &mut Frame, app: &App) {
     let border_color = if has_error { theme.error } else { theme.info };
     let block = dialog_block(app.state.config.style, theme, Line::from(" Rename Folder "), None, border_color, Some(theme.background), false);
     let inner_width = block.inner(dialog_area).width;
-    let mut content = vec![
-        Line::from(""),
-        Line::from(Span::styled("Enter new folder name:", Style::default().fg(theme.foreground))),
-        Line::from(""),
-        flat_input_line(theme, &app.state.input_buffer, "", inner_width),
-    ];
+    let mut content = vec![Line::from(""), Line::from(Span::styled("Enter new folder name:", Style::default().fg(theme.foreground))), Line::from(""), flat_input_line(theme, &app.state.input_buffer, "", inner_width)];
     if let Some(ref error) = app.state.dialog_error {
         content.push(Line::from(""));
         content.push(Line::from(Span::styled(error.as_str(), Style::default().fg(theme.error))));
@@ -921,6 +908,108 @@ pub fn render_directory_not_found_dialog(f: &mut Frame, app: &App) {
         Line::from(Span::styled("Config: ~/.config/ekphos/config.toml", Style::default().fg(theme.muted).add_modifier(Modifier::ITALIC))),
     ];
     let block = dialog_block(app.state.config.style, theme, Line::from(" Error "), None, theme.error, Some(theme.background), false);
+    let dialog = Paragraph::new(content).block(block).alignment(Alignment::Center);
+    f.render_widget(dialog, dialog_area);
+}
+
+fn masked_input_line(theme: &Theme, value: &str, active: bool, inner_width: u16) -> Line<'static> {
+    let input_bg = flat_input_surface(theme);
+    let bg_style = Style::default().bg(input_bg);
+    let field_width = (inner_width as usize).saturating_sub(4).clamp(16, 48);
+    let masked = "•".repeat(value.chars().count());
+    let visible_chars = field_width.saturating_sub(3);
+    let display: String = if masked.chars().count() > visible_chars { masked.chars().rev().take(visible_chars).collect() } else { masked };
+    let cursor_len = usize::from(active);
+    let content_len = 1 + display.chars().count() + cursor_len + 1;
+    let trail = " ".repeat(field_width.saturating_sub(content_len));
+    let text_color = if active { theme.foreground } else { theme.muted };
+    let mut spans = vec![Span::styled(" ", bg_style), Span::styled(display, Style::default().fg(text_color).bg(input_bg))];
+    if active {
+        spans.push(Span::styled("█", Style::default().fg(theme.cursor).bg(input_bg)));
+    }
+    spans.push(Span::styled(format!("{trail} "), bg_style));
+    Line::from(spans)
+}
+
+pub fn render_unlock_note_dialog(f: &mut Frame, app: &App) {
+    let area = f.area();
+    let theme = &app.state.theme;
+    let has_error = app.state.dialog_error.is_some();
+    let dialog_width = 56.min(area.width.saturating_sub(4));
+    let dialog_height = (if has_error { 11 } else { 9 }).min(area.height.saturating_sub(4));
+    let dialog_area = Rect { x: (area.width.saturating_sub(dialog_width)) / 2, y: (area.height.saturating_sub(dialog_height)) / 2, width: dialog_width, height: dialog_height };
+    prepare_modal_dialog(f, app.state.config.style, theme, dialog_area, false);
+    let border_color = if has_error { theme.error } else { theme.warning };
+    let title = if app.encryption.prompt.title.is_empty() { " Unlock Note ".to_string() } else { format!(" {} ", app.encryption.prompt.title) };
+    let block = dialog_block(app.state.config.style, theme, Line::from(title), None, border_color, Some(theme.background), false);
+    let inner_width = block.inner(dialog_area).width;
+    let subtitle = app.encryption.prompt.subtitle.as_deref().unwrap_or("Enter password:");
+    let mut content = vec![Line::from(""), Line::from(Span::styled(subtitle.to_string(), Style::default().fg(theme.foreground))), Line::from(""), masked_input_line(theme, &app.encryption.prompt.primary, true, inner_width)];
+    if let Some(ref error) = app.state.dialog_error {
+        content.push(Line::from(""));
+        content.push(Line::from(Span::styled(error.as_str(), Style::default().fg(theme.error))));
+    }
+    content.push(Line::from(""));
+    content.push(flat_action_hints(theme, &[("Enter", "unlock"), ("Esc", "cancel")]));
+    let dialog = Paragraph::new(content).block(block).alignment(Alignment::Center);
+    f.render_widget(dialog, dialog_area);
+}
+
+pub fn render_set_encryption_password_dialog(f: &mut Frame, app: &App) {
+    let area = f.area();
+    let theme = &app.state.theme;
+    let has_error = app.state.dialog_error.is_some();
+    let dialog_width = 56.min(area.width.saturating_sub(4));
+    let dialog_height = (if has_error { 15 } else { 13 }).min(area.height.saturating_sub(4));
+    let dialog_area = Rect { x: (area.width.saturating_sub(dialog_width)) / 2, y: (area.height.saturating_sub(dialog_height)) / 2, width: dialog_width, height: dialog_height };
+    prepare_modal_dialog(f, app.state.config.style, theme, dialog_area, false);
+    let border_color = if has_error { theme.error } else { theme.primary };
+    let title = if app.encryption.prompt.title.is_empty() { " Encrypt Note ".to_string() } else { format!(" {} ", app.encryption.prompt.title) };
+    let block = dialog_block(app.state.config.style, theme, Line::from(title), None, border_color, Some(theme.background), false);
+    let inner_width = block.inner(dialog_area).width;
+    let subtitle = app.encryption.prompt.subtitle.as_deref().unwrap_or("Choose a password:");
+    let primary_active = app.encryption.prompt.active_field == crate::app::PasswordField::Primary;
+    let confirm_active = !primary_active;
+    let primary_label_style = if primary_active { Style::default().fg(theme.primary).add_modifier(Modifier::BOLD) } else { Style::default().fg(theme.muted) };
+    let confirm_label_style = if confirm_active { Style::default().fg(theme.primary).add_modifier(Modifier::BOLD) } else { Style::default().fg(theme.muted) };
+    let mut content = vec![
+        Line::from(""),
+        Line::from(Span::styled(subtitle.to_string(), Style::default().fg(theme.foreground))),
+        Line::from(""),
+        Line::from(Span::styled("Password", primary_label_style)),
+        masked_input_line(theme, &app.encryption.prompt.primary, primary_active, inner_width),
+        Line::from(""),
+        Line::from(Span::styled("Confirm password", confirm_label_style)),
+        masked_input_line(theme, &app.encryption.prompt.confirm, confirm_active, inner_width),
+    ];
+    if let Some(ref error) = app.state.dialog_error {
+        content.push(Line::from(""));
+        content.push(Line::from(Span::styled(error.as_str(), Style::default().fg(theme.error))));
+    }
+    content.push(Line::from(""));
+    content.push(flat_action_hints(theme, &[("Tab", "next field"), ("Enter", "confirm"), ("Esc", "cancel")]));
+    let dialog = Paragraph::new(content).block(block).alignment(Alignment::Center);
+    f.render_widget(dialog, dialog_area);
+}
+
+pub fn render_confirm_decrypt_dialog(f: &mut Frame, app: &App) {
+    let area = f.area();
+    let theme = &app.state.theme;
+    let dialog_width = 56.min(area.width.saturating_sub(4));
+    let dialog_height = 10.min(area.height.saturating_sub(4));
+    let dialog_area = Rect { x: (area.width.saturating_sub(dialog_width)) / 2, y: (area.height.saturating_sub(dialog_height)) / 2, width: dialog_width, height: dialog_height };
+    prepare_modal_dialog(f, app.state.config.style, theme, dialog_area, false);
+    let title = if app.encryption.prompt.title.is_empty() { " Decrypt Note ".to_string() } else { format!(" {} ", app.encryption.prompt.title) };
+    let subtitle = app.encryption.prompt.subtitle.as_deref().unwrap_or("Save as plain unencrypted text on disk?");
+    let content = vec![
+        Line::from(""),
+        Line::from(Span::styled(subtitle.to_string(), Style::default().fg(theme.warning).add_modifier(Modifier::BOLD))),
+        Line::from(""),
+        Line::from(Span::styled("Encryption will be removed from the file on disk.", Style::default().fg(theme.muted))),
+        Line::from(""),
+        flat_action_hints(theme, &[("y / Enter", "decrypt"), ("n / Esc", "cancel")]),
+    ];
+    let block = dialog_block(app.state.config.style, theme, Line::from(title), None, theme.warning, Some(theme.background), false);
     let dialog = Paragraph::new(content).block(block).alignment(Alignment::Center);
     f.render_widget(dialog, dialog_area);
 }

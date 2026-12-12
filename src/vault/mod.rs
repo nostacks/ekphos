@@ -84,6 +84,7 @@ pub struct CatalogNote {
     pub created_time: Option<SystemTime>,
     pub has_frontmatter: bool,
     pub content_start_line: usize,
+    pub encrypted: bool,
     pub fingerprint: FileFingerprint,
 }
 
@@ -129,6 +130,7 @@ impl ScanProgress {
 pub struct Vault {
     root: PathBuf,
     notes: HashMap<NoteId, VaultRecord>,
+    encrypted: HashSet<NoteId>,
 }
 
 #[derive(Debug, Clone)]
@@ -141,6 +143,7 @@ struct VaultRecord {
 pub enum VaultError {
     NotFound(NoteId),
     Changed(NoteId),
+    Encrypted(NoteId),
     InvalidEncoding(PathBuf),
     Io { path: PathBuf, source: io::Error },
 }
@@ -150,6 +153,7 @@ impl fmt::Display for VaultError {
         match self {
             Self::NotFound(id) => write!(formatter, "note {id} is no longer in the vault"),
             Self::Changed(id) => write!(formatter, "note {id} changed while it was being loaded"),
+            Self::Encrypted(id) => write!(formatter, "note {id} is encrypted"),
             Self::InvalidEncoding(path) => write!(formatter, "note is not valid UTF-8: {}", path.display()),
             Self::Io { path, source } => write!(formatter, "{}: {source}", path.display()),
         }
@@ -175,8 +179,9 @@ impl Vault {
         let mut entries = scan_entries(&root, &root, progress)?;
         assign_unique_note_ids(&mut entries);
         let mut notes = HashMap::new();
-        collect_notes(&entries, &mut notes);
-        Ok((Self { root, notes }, entries))
+        let mut encrypted = HashSet::new();
+        collect_notes(&entries, &mut notes, &mut encrypted);
+        Ok((Self { root, notes, encrypted }, entries))
     }
 
     pub fn root(&self) -> &Path {
@@ -191,6 +196,10 @@ impl Vault {
         self.notes.get(&id).map(|note| note.fingerprint)
     }
 
+    pub fn is_encrypted(&self, id: NoteId) -> bool {
+        self.encrypted.contains(&id)
+    }
+
     pub fn validate(&self, id: NoteId) -> Result<FileFingerprint, VaultError> {
         let note = self.notes.get(&id).ok_or(VaultError::NotFound(id))?;
         let path = self.root.join(note.path.as_str());
@@ -201,8 +210,8 @@ impl Vault {
         Ok(current)
     }
 
-    /// Load one note body without retaining it in the vault catalog.
-    pub fn load_body(&self, id: NoteId) -> Result<Arc<str>, VaultError> {
+    /// Load raw UTF-8 bytes of a note from disk, including encrypted envelopes.
+    pub fn load_raw_body(&self, id: NoteId) -> Result<Arc<str>, VaultError> {
         let note = self.notes.get(&id).ok_or(VaultError::NotFound(id))?;
         let path = self.root.join(note.path.as_str());
         self.validate(id)?;
@@ -212,12 +221,30 @@ impl Vault {
         Ok(Arc::<str>::from(body))
     }
 
+    /// Load one plain note body without retaining it in the vault catalog.
+    /// Returns [`VaultError::Encrypted`] if the file contains an encrypted envelope.
+    pub fn load_body(&self, id: NoteId) -> Result<Arc<str>, VaultError> {
+        if self.is_encrypted(id) {
+            return Err(VaultError::Encrypted(id));
+        }
+        let body = self.load_raw_body(id)?;
+        if crate::crypto::is_encrypted_content(&body) {
+            return Err(VaultError::Encrypted(id));
+        }
+        Ok(body)
+    }
+
     /// Refresh one catalog record after an Ekphos save without rescanning the vault.
     pub fn refresh_note(&mut self, id: NoteId) -> Result<CatalogNote, VaultError> {
         let path = self.root.join(self.notes.get(&id).ok_or(VaultError::NotFound(id))?.path.as_str());
         let mut note = catalog_note(&self.root, &path).map_err(|source| VaultError::Io { path: path.clone(), source })?;
         note.metadata.id = id;
         self.notes.insert(id, VaultRecord { path: note.metadata.path.clone(), fingerprint: note.fingerprint });
+        if note.encrypted {
+            self.encrypted.insert(id);
+        } else {
+            self.encrypted.remove(&id);
+        }
         Ok(note)
     }
 }
@@ -235,6 +262,7 @@ pub struct BodyCacheStats {
 struct CachedBody {
     body: Arc<str>,
     fingerprint: FileFingerprint,
+    encrypted: bool,
 }
 
 #[derive(Debug)]
@@ -277,9 +305,15 @@ impl BodyCache {
 
     /// Place an inactive body into the byte-weighted LRU.
     pub fn insert(&mut self, id: NoteId, fingerprint: FileFingerprint, body: Arc<str>) {
+        self.insert_with_encrypted(id, fingerprint, body, false);
+    }
+
+    /// Place an inactive body into the byte-weighted LRU, tagging whether it
+    /// originated from an encrypted note so locking the vault can evict it.
+    pub fn insert_with_encrypted(&mut self, id: NoteId, fingerprint: FileFingerprint, body: Arc<str>, encrypted: bool) {
         self.invalidate(id);
         self.bytes = self.bytes.saturating_add(body.len());
-        self.entries.insert(id, CachedBody { body, fingerprint });
+        self.entries.insert(id, CachedBody { body, fingerprint, encrypted });
         self.lru.push_back(id);
         while self.bytes > self.budget {
             let Some(oldest) = self.lru.pop_front() else {
@@ -289,6 +323,32 @@ impl BodyCache {
                 self.bytes = self.bytes.saturating_sub(entry.body.len());
                 self.evictions = self.evictions.saturating_add(1);
             }
+        }
+    }
+
+    /// Return a valid cached entry without loading from disk.
+    pub fn take_cached(&mut self, vault: &Vault, id: NoteId) -> Option<Arc<str>> {
+        let fingerprint = vault.validate(id).ok()?;
+        if self.entries.get(&id).is_some_and(|entry| entry.fingerprint == fingerprint) {
+            self.hits = self.hits.saturating_add(1);
+            let entry = self.entries.remove(&id).expect("cache entry checked above");
+            self.bytes = self.bytes.saturating_sub(entry.body.len());
+            self.lru.retain(|cached_id| *cached_id != id);
+            return Some(entry.body);
+        }
+        None
+    }
+
+    /// Peek at a valid cached body without removing it from the LRU.
+    pub fn peek_valid(&self, id: NoteId, fingerprint: FileFingerprint) -> Option<Arc<str>> {
+        self.entries.get(&id).filter(|entry| entry.fingerprint == fingerprint).map(|entry| Arc::clone(&entry.body))
+    }
+
+    /// Evict every decrypted body cached from encrypted notes.
+    pub fn evict_encrypted(&mut self) {
+        let encrypted_ids: Vec<NoteId> = self.entries.iter().filter_map(|(&id, entry)| entry.encrypted.then_some(id)).collect();
+        for id in encrypted_ids {
+            self.invalidate(id);
         }
     }
 
@@ -373,12 +433,15 @@ fn collect_note_paths(entries: &[CatalogEntry], paths: &mut Vec<VaultPath>) {
         }
     }
 }
-fn collect_notes(entries: &[CatalogEntry], notes: &mut HashMap<NoteId, VaultRecord>) {
+fn collect_notes(entries: &[CatalogEntry], notes: &mut HashMap<NoteId, VaultRecord>, encrypted: &mut HashSet<NoteId>) {
     for entry in entries {
         match entry {
-            CatalogEntry::Folder(folder) => collect_notes(&folder.children, notes),
+            CatalogEntry::Folder(folder) => collect_notes(&folder.children, notes, encrypted),
             CatalogEntry::Note(note) => {
                 notes.insert(note.metadata.id, VaultRecord { path: note.metadata.path.clone(), fingerprint: note.fingerprint });
+                if note.encrypted {
+                    encrypted.insert(note.metadata.id);
+                }
             }
         }
     }
@@ -433,14 +496,15 @@ fn catalog_note(root: &Path, path: &Path) -> io::Result<CatalogNote> {
     let filesystem = fs::metadata(path)?;
     let relative = path.strip_prefix(root).map_err(io::Error::other)?;
     let vault_path = VaultPath::from_relative_path(relative).map_err(io::Error::other)?;
-    let (frontmatter, content_start_line) = if kind.is_markdown() {
-        match read_frontmatter(path) {
+    let (encrypted, frontmatter, content_start_line) = if kind.is_markdown() {
+        match probe_markdown_header(path) {
             Ok(value) => value,
-            Err(error) if error.kind() == io::ErrorKind::InvalidData => (None, 0),
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => (false, None, 0),
             Err(error) => return Err(error),
         }
     } else {
-        (None, 0)
+        let encrypted = crate::crypto::is_encrypted_file(path).unwrap_or(false);
+        (encrypted, None, 0)
     };
     let modified_time = filesystem.modified().ok();
     let created_time = filesystem.created().ok();
@@ -454,16 +518,16 @@ fn catalog_note(root: &Path, path: &Path) -> io::Result<CatalogNote> {
         created_time,
         has_frontmatter,
         content_start_line,
+        encrypted,
         fingerprint: FileFingerprint::from_metadata(&filesystem),
     })
 }
 
-/// Read no body bytes for ordinary notes and only the streamed frontmatter
-/// prefix for frontmatter-bearing notes. An unclosed prefix is consumed to EOF
-/// to preserve the legacy `(None, 0)` result without retaining a second body.
-fn read_frontmatter(path: &Path) -> io::Result<(Option<Frontmatter>, usize)> {
+/// Probe only the leading bytes of a Markdown note to detect an encrypted
+/// envelope or stream its YAML frontmatter without loading the note body.
+fn probe_markdown_header(path: &Path) -> io::Result<(bool, Option<Frontmatter>, usize)> {
     let mut probe = File::open(path)?;
-    let mut prefix = [0u8; 5];
+    let mut prefix = [0u8; crate::crypto::PROBE_PREFIX_LEN];
     let mut prefix_len = 0;
     while prefix_len < prefix.len() {
         let read = probe.read(&mut prefix[prefix_len..])?;
@@ -473,16 +537,19 @@ fn read_frontmatter(path: &Path) -> io::Result<(Option<Frontmatter>, usize)> {
         prefix_len += read;
     }
     let prefix = &prefix[..prefix_len];
+    if crate::crypto::is_encrypted_prefix(prefix) {
+        return Ok((true, None, 0));
+    }
     if prefix != b"---" && !prefix.starts_with(b"---\n") && !prefix.starts_with(b"---\r\n") {
-        return Ok((None, 0));
+        return Ok((false, None, 0));
     }
     probe.seek(SeekFrom::Start(0))?;
     let mut lines = BufReader::new(probe).lines();
     let Some(first) = lines.next() else {
-        return Ok((None, 0));
+        return Ok((false, None, 0));
     };
     if first? != "---" {
-        return Ok((None, 0));
+        return Ok((false, None, 0));
     }
     let mut yaml = String::new();
     let mut end_index = 1usize;
@@ -490,7 +557,7 @@ fn read_frontmatter(path: &Path) -> io::Result<(Option<Frontmatter>, usize)> {
         let line = line?;
         if line == "---" {
             let frontmatter = serde_yaml::from_str::<Frontmatter>(&yaml).ok();
-            return Ok((frontmatter, end_index + 1));
+            return Ok((false, frontmatter, end_index + 1));
         }
         if !yaml.is_empty() {
             yaml.push('\n');
@@ -498,7 +565,7 @@ fn read_frontmatter(path: &Path) -> io::Result<(Option<Frontmatter>, usize)> {
         yaml.push_str(&line);
         end_index += 1;
     }
-    Ok((None, 0))
+    Ok((false, None, 0))
 }
 
 static SAVE_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -620,10 +687,11 @@ mod tests {
             let path = root.join(name);
             fs::write(&path, content).unwrap();
             let expected = Frontmatter::parse(content);
-            let actual = read_frontmatter(&path).unwrap();
-            assert_eq!(actual.1, expected.1, "{name}");
-            assert_eq!(actual.0.as_ref().and_then(|value| value.title.as_deref()), expected.0.as_ref().and_then(|value| value.title.as_deref()), "{name}");
-            assert_eq!(actual.0.as_ref().map(|value| &value.tags), expected.0.as_ref().map(|value| &value.tags), "{name}");
+            let (encrypted, actual_fm, actual_start) = probe_markdown_header(&path).unwrap();
+            assert!(!encrypted, "{name}");
+            assert_eq!(actual_start, expected.1, "{name}");
+            assert_eq!(actual_fm.as_ref().and_then(|value| value.title.as_deref()), expected.0.as_ref().and_then(|value| value.title.as_deref()), "{name}");
+            assert_eq!(actual_fm.as_ref().map(|value| &value.tags), expected.0.as_ref().map(|value| &value.tags), "{name}");
         }
         let _ = fs::remove_dir_all(root);
     }

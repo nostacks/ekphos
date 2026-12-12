@@ -254,6 +254,7 @@ struct TaskScanRequest {
     generation: u64,
     root: PathBuf,
     notes: Vec<Note>,
+    unlocked_bodies: HashMap<NoteId, Arc<str>>,
 }
 
 struct TaskScanResponse {
@@ -286,14 +287,14 @@ impl TaskWorker {
 
     /// Queue a scan, superseding any scan still running. Returns the request
     /// generation, or `None` when no worker thread is available.
-    fn request(&mut self, root: PathBuf, notes: Vec<Note>) -> Option<u64> {
+    fn request(&mut self, root: PathBuf, notes: Vec<Note>, unlocked_bodies: HashMap<NoteId, Arc<str>>) -> Option<u64> {
         if self.thread.as_ref().is_none_or(std::thread::JoinHandle::is_finished) {
             return None;
         }
         self.next_generation = self.next_generation.wrapping_add(1).max(1);
         let generation = self.next_generation;
         self.generation.store(generation, Ordering::Release);
-        self.command_sender.send(TaskWorkerCommand::Scan(Box::new(TaskScanRequest { generation, root, notes }))).ok()?;
+        self.command_sender.send(TaskWorkerCommand::Scan(Box::new(TaskScanRequest { generation, root, notes, unlocked_bodies }))).ok()?;
         Some(generation)
     }
 
@@ -328,7 +329,7 @@ fn task_worker_loop(receiver: std::sync::mpsc::Receiver<TaskWorkerCommand>, send
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
             }
         }
-        let Some(tasks) = collect_all_tasks(&request.root, &request.notes, request.generation, &generation) else {
+        let Some(tasks) = collect_all_tasks(&request.root, &request.notes, &request.unlocked_bodies, request.generation, &generation) else {
             continue;
         };
         if sender.send(TaskScanResponse { generation: request.generation, tasks }).is_err() {
@@ -337,7 +338,7 @@ fn task_worker_loop(receiver: std::sync::mpsc::Receiver<TaskWorkerCommand>, send
     }
 }
 
-fn collect_all_tasks(root: &std::path::Path, notes: &[Note], request_generation: u64, generation: &AtomicU64) -> Option<Vec<Task>> {
+fn collect_all_tasks(root: &std::path::Path, notes: &[Note], unlocked_bodies: &HashMap<NoteId, Arc<str>>, request_generation: u64, generation: &AtomicU64) -> Option<Vec<Task>> {
     let mut tasks = Vec::new();
     for note in notes {
         if generation.load(Ordering::Acquire) != request_generation {
@@ -352,11 +353,24 @@ fn collect_all_tasks(root: &std::path::Path, notes: &[Note], request_generation:
         let Ok(relative) = path.strip_prefix(root) else {
             continue;
         };
-        let Ok(body) = std::fs::read_to_string(path) else {
-            continue;
+        let body_owned: String;
+        let body: &str = if note.encrypted {
+            let Some(decrypted) = unlocked_bodies.get(&note.id) else {
+                continue;
+            };
+            decrypted.as_ref()
+        } else {
+            let Ok(text) = std::fs::read_to_string(path) else {
+                continue;
+            };
+            if crate::crypto::is_encrypted_content(&text) {
+                continue;
+            }
+            body_owned = text;
+            body_owned.as_str()
         };
         let relative = relative.to_string_lossy().replace('\\', "/");
-        tasks.extend(crate::tasks::collect_tasks(&body, note.id, &relative, &note.title));
+        tasks.extend(crate::tasks::collect_tasks(body, note.id, &relative, &note.title));
     }
     (generation.load(Ordering::Acquire) == request_generation).then_some(tasks)
 }
@@ -423,7 +437,8 @@ impl App {
     fn request_task_scan(&mut self) {
         self.tasks.dirty = false;
         self.tasks.signature = self.task_scan_signature();
-        match self.tasks.worker.request(self.vault.root().to_path_buf(), self.vault.notes.clone()) {
+        let unlocked = self.unlocked_encrypted_bodies();
+        match self.tasks.worker.request(self.vault.root().to_path_buf(), self.vault.notes.clone(), unlocked) {
             Some(generation) => {
                 self.tasks.request_generation = generation;
                 self.tasks.loading = true;
@@ -497,15 +512,30 @@ impl App {
             self.tasks.dirty = true;
             return;
         }
-        let Some(path) = self.vault.note_by_id(task.note_id).and_then(|note| note.file_path.clone()) else {
+        let Some((path, encrypted)) = self.vault.note_by_id(task.note_id).and_then(|note| note.file_path.clone().map(|p| (p, note.encrypted))) else {
             self.show_error_toast("The task's note is no longer in the vault");
             self.tasks.dirty = true;
             return;
         };
-        let Ok(mut body) = std::fs::read_to_string(&path) else {
-            self.show_error_toast("Could not read the task's note");
-            self.tasks.dirty = true;
-            return;
+        let mut body = if encrypted {
+            let Some(decrypted) = self.read_plain_or_unlocked_body(task.note_id) else {
+                self.show_error_toast("Unlock the note before toggling its tasks");
+                self.tasks.dirty = true;
+                return;
+            };
+            decrypted.to_string()
+        } else {
+            let Ok(body) = std::fs::read_to_string(&path) else {
+                self.show_error_toast("Could not read the task's note");
+                self.tasks.dirty = true;
+                return;
+            };
+            if crate::crypto::is_encrypted_content(&body) {
+                self.show_error_toast("Unlock the note before toggling its tasks");
+                self.tasks.dirty = true;
+                return;
+            }
+            body
         };
         let Some(range) = crate::tasks::locate_task_line(&body, task.source_line, &task.text) else {
             self.show_error_toast("Task moved since the last scan, refreshing");
@@ -517,11 +547,27 @@ impl App {
             return;
         };
         body.replace_range(range, &updated);
-        if let Err(error) = crate::vault::save_note(&path, &body) {
+        let disk_content = if encrypted {
+            match self.encrypt_for_note(task.note_id, &body) {
+                Ok(envelope) => envelope,
+                Err(error) => {
+                    self.show_error_toast(error);
+                    return;
+                }
+            }
+        } else {
+            body.clone()
+        };
+        if let Err(error) = crate::vault::save_note(&path, &disk_content) {
             self.show_error_toast(format!("Could not save note: {error}"));
             return;
         }
         self.vault.body_cache.invalidate(task.note_id);
+        if encrypted {
+            if let Ok(catalog_note) = self.vault.refresh_note(task.note_id) {
+                self.encryption.decrypted_bodies.insert(task.note_id, (catalog_note.fingerprint, Arc::from(body)));
+            }
+        }
         self.invalidate_graph_service();
         self.tasks.dirty = true;
     }

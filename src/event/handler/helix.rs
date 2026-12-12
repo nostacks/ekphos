@@ -1421,6 +1421,27 @@ fn execute_helix_command(app: &mut App, input: &str) {
             app.editor.helix_end();
             app.cancel_edit();
         }
+        "encrypt" => {
+            app.encrypt_current_note_action();
+        }
+        "decrypt" => {
+            app.decrypt_current_note_action();
+        }
+        "lock" => {
+            app.lock_vault();
+        }
+        "passwd" | "password" => {
+            if let Some(note) = app.current_note().cloned() {
+                if note.encrypted {
+                    if app.has_unsaved_changes() && !app.save_edit_in_place() {
+                        return;
+                    }
+                    app.open_set_password_dialog(crate::app::SetPasswordAction::ChangeNotePassphrase { note_id: note.id });
+                } else {
+                    app.show_toast("Note is not encrypted", crate::app::ToastKind::Info);
+                }
+            }
+        }
         command => {
             if let Ok(line) = command.parse::<usize>() {
                 push_jump(app);

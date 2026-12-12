@@ -92,6 +92,8 @@ pub struct GeneralConfig {
     pub style: StyleMode,
     #[serde(default = "default_show_tree_lines")]
     pub show_tree_lines: bool,
+    #[serde(default)]
+    pub auto_lock_minutes: u32,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EditorConfig {
@@ -316,6 +318,7 @@ impl Default for GeneralConfig {
             floating_cursor: default_floating_cursor(),
             style: StyleMode::default(),
             show_tree_lines: default_show_tree_lines(),
+            auto_lock_minutes: 0,
         }
     }
 }

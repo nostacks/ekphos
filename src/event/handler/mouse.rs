@@ -474,6 +474,12 @@ fn canvas_side_at(rect: ratatui::layout::Rect, pointer: ratatui::layout::Positio
 
 pub(super) fn handle_paste_event(app: &mut App, text: String) {
     app.state.keymap.reset_pending();
+    if matches!(app.state.dialog, DialogState::UnlockNote | DialogState::SetEncryptionPassword) {
+        let sanitized: String = text.chars().filter(|&ch| ch != '\r' && ch != '\n').collect();
+        app.encryption.prompt.active_input_mut().push_str(&sanitized);
+        app.state.dialog_error = None;
+        return;
+    }
     if app.canvas_editor_active() {
         app.canvas_edit_insert(&text);
         return;

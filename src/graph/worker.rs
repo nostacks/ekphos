@@ -1,4 +1,4 @@
-use super::{apply_global_layout_cancelable, load_layout_cache, save_layout_cache, GraphBuildOutcome, GraphIndex, GraphProjection, GraphSourceFile};
+use super::{apply_global_layout_cancelable, load_layout_cache, save_layout_cache, GraphBuildOutcome, GraphIndex, GraphProjection, GraphSourceFile, GraphSourceMetadata};
 use crate::core::NoteId;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -6,8 +6,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 
 enum GraphRequest {
-    Build { ticket: u64, generation: u64, sources: Vec<GraphSourceFile>, cache_path: PathBuf },
-    Layout { ticket: u64, generation: u64, index: Arc<GraphIndex>, projection: GraphProjection, cache_path: PathBuf },
+    Build { ticket: u64, generation: u64, sources: Vec<GraphSourceFile>, ephemeral: Vec<(GraphSourceMetadata, Arc<str>)>, cache_path: PathBuf },
+    Layout { ticket: u64, generation: u64, index: Arc<GraphIndex>, projection: GraphProjection, cache_path: PathBuf, allow_disk_cache: bool },
 }
 
 impl GraphRequest {
@@ -66,13 +66,21 @@ impl GraphWorker {
     }
 
     pub fn submit_build(&self, generation: u64, sources: Vec<GraphSourceFile>, cache_path: PathBuf) {
+        self.submit_build_with_ephemeral(generation, sources, Vec::new(), cache_path);
+    }
+
+    pub fn submit_build_with_ephemeral(&self, generation: u64, sources: Vec<GraphSourceFile>, ephemeral: Vec<(GraphSourceMetadata, Arc<str>)>, cache_path: PathBuf) {
         let ticket = self.next_ticket();
-        self.replace_request(GraphRequest::Build { ticket, generation, sources, cache_path });
+        self.replace_request(GraphRequest::Build { ticket, generation, sources, ephemeral, cache_path });
     }
 
     pub fn submit_layout(&self, generation: u64, index: Arc<GraphIndex>, projection: GraphProjection, cache_path: PathBuf) {
+        self.submit_layout_with_cache(generation, index, projection, cache_path, true);
+    }
+
+    pub fn submit_layout_with_cache(&self, generation: u64, index: Arc<GraphIndex>, projection: GraphProjection, cache_path: PathBuf, allow_disk_cache: bool) {
         let ticket = self.next_ticket();
-        self.replace_request(GraphRequest::Layout { ticket, generation, index, projection, cache_path });
+        self.replace_request(GraphRequest::Layout { ticket, generation, index, projection, cache_path, allow_disk_cache });
     }
 
     pub fn try_take(&self) -> Option<GraphResponse> {
@@ -165,20 +173,24 @@ fn run_worker(shared: Arc<Shared>) {
 }
 fn execute(shared: &Shared, request: GraphRequest) -> Option<GraphResponse> {
     match request {
-        GraphRequest::Build { ticket, generation, sources, cache_path } => {
-            let outcome = GraphIndex::load_or_build(sources, &cache_path, || shared.current_ticket.load(Ordering::Acquire) != ticket)?;
+        GraphRequest::Build { ticket, generation, sources, ephemeral, cache_path } => {
+            let outcome = GraphIndex::load_or_build_with_ephemeral(sources, ephemeral, &cache_path, || shared.current_ticket.load(Ordering::Acquire) != ticket)?;
             Some(GraphResponse::Index { generation, outcome })
         }
-        GraphRequest::Layout { ticket, generation, index, mut projection, cache_path } => {
+        GraphRequest::Layout { ticket, generation, index, mut projection, cache_path, allow_disk_cache } => {
             let fingerprint = index.fingerprint;
-            if let Some(positions) = load_layout_cache(&cache_path, fingerprint, &projection.nodes) {
-                return Some(GraphResponse::Layout { generation, fingerprint, positions });
+            if allow_disk_cache {
+                if let Some(positions) = load_layout_cache(&cache_path, fingerprint, &projection.nodes) {
+                    return Some(GraphResponse::Layout { generation, fingerprint, positions });
+                }
             }
             let completed = apply_global_layout_cancelable(&index, &mut projection.nodes, &projection.edges, || shared.current_ticket.load(Ordering::Acquire) != ticket);
             if !completed {
                 return None;
             }
-            save_layout_cache(&cache_path, fingerprint, &projection.nodes);
+            if allow_disk_cache {
+                save_layout_cache(&cache_path, fingerprint, &projection.nodes);
+            }
             let positions = projection.nodes.into_iter().map(|node| (node.note_id, node.x, node.y)).collect();
             Some(GraphResponse::Layout { generation, fingerprint, positions })
         }

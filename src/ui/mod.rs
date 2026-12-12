@@ -50,8 +50,9 @@ fn main_layout_constraints(zen_mode: bool, sidebar_collapsed: bool, outline_coll
 pub(crate) use content::content_item_click_col;
 pub use content::render_content;
 pub use dialogs::{
-    render_changelog_dialog, render_create_document_dialog, render_create_folder_dialog, render_create_note_in_folder_dialog, render_create_wiki_note_dialog, render_delete_confirm_dialog, render_delete_folder_confirm_dialog, render_directory_not_found_dialog, render_editor_mode_selector,
-    render_empty_directory_dialog, render_help_dialog, render_keybinding_warning, render_onboarding_dialog, render_rename_folder_dialog, render_rename_note_dialog, render_unsaved_changes_dialog, render_welcome_dialog,
+    render_changelog_dialog, render_confirm_decrypt_dialog, render_create_document_dialog, render_create_folder_dialog, render_create_note_in_folder_dialog, render_create_wiki_note_dialog, render_delete_confirm_dialog, render_delete_folder_confirm_dialog, render_directory_not_found_dialog,
+    render_editor_mode_selector, render_empty_directory_dialog, render_help_dialog, render_keybinding_warning, render_onboarding_dialog, render_rename_folder_dialog, render_rename_note_dialog, render_set_encryption_password_dialog, render_unlock_note_dialog, render_unsaved_changes_dialog,
+    render_welcome_dialog,
 };
 pub use loading::render_loading_screen;
 pub use outline::{render_outline, OutlineView};
@@ -75,8 +76,9 @@ pub fn render(f: &mut Frame, app: &mut App) {
     let vertical_chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Min(3), Constraint::Length(status_height)]).split(f.area());
     let main_constraints = main_layout_constraints(app.state.zen_mode, app.state.sidebar_collapsed, app.state.outline_collapsed, app.state.config.effective_sidebar_width_percent(), app.state.config.effective_outline_width_percent());
     let chunks = Layout::default().direction(Direction::Horizontal).constraints(main_constraints).split(vertical_chunks[0]);
-    let sidebar_area = render_sidebar(f, SidebarView { theme: &app.state.theme, config: &app.state.config, vault: &app.vault, search: &app.search, focus: app.state.focus, mode: app.editor.mode, minimized: app.is_sidebar_minimized() }, chunks[0]);
+    let sidebar_area = render_sidebar(f, SidebarView { theme: &app.state.theme, config: &app.state.config, vault: &app.vault, search: &app.search, encryption: &app.encryption, focus: app.state.focus, mode: app.editor.mode, minimized: app.is_sidebar_minimized() }, chunks[0]);
     match app.editor.mode {
+        Mode::Normal if app.current_note_is_locked() => render_content(f, app, chunks[1]),
         Mode::Normal => match app.active_document_kind() {
             Some(crate::vault::VaultFileKind::Base) => base_view::render_base_view(f, app, chunks[1]),
             Some(crate::vault::VaultFileKind::Canvas) => canvas_view::render_canvas_view(f, app, chunks[1]),
@@ -141,6 +143,9 @@ pub fn render(f: &mut Frame, app: &mut App) {
         }
         DialogState::EditorModeSelector => render_editor_mode_selector(f, app),
         DialogState::DiagramViewer => diagram_viewer::render_diagram_viewer(f, app),
+        DialogState::UnlockNote => render_unlock_note_dialog(f, app),
+        DialogState::SetEncryptionPassword => render_set_encryption_password_dialog(f, app),
+        DialogState::ConfirmDecrypt => render_confirm_decrypt_dialog(f, app),
         DialogState::None => {
             if app.state.show_welcome {
                 render_welcome_dialog(f, &app.state.theme, app.state.config.style);
@@ -162,7 +167,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
     }
     if !matches!(app.search.search_picker, SearchPickerState::Closed) {
         app.ensure_search_hydrated();
-        if let Some(action) = file_picker::render_search_picker(f, file_picker::SearchPickerView { theme: &app.state.theme, style: app.state.config.style, keymap: &app.state.keymap, picker: &app.search.search_picker }) {
+        if let Some(action) = file_picker::render_search_picker(f, file_picker::SearchPickerView { theme: &app.state.theme, style: app.state.config.style, keymap: &app.state.keymap, picker: &app.search.search_picker, has_locked_encrypted: app.has_locked_encrypted_notes() }) {
             app.search.search_picker_area = action.area;
             app.search.search_picker_results_area = action.results_area;
         }

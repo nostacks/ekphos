@@ -138,6 +138,8 @@ fn print_help() {
     println!("    -d, --dir        Print notes directory path");
     println!("    --reset          Reset config and themes to defaults");
     println!("    --clean-cache    Clear the search index cache");
+    println!("    --encrypt PATH   Encrypt a note file (in-place)");
+    println!("    --decrypt PATH   Decrypt an encrypted note file (in-place, or add --stdout)");
     println!();
     println!("EXAMPLES:");
     println!("    ekphos ~/notes           Open the ~/notes folder");
@@ -258,6 +260,113 @@ fn resolve_path(path_str: &str) -> Option<PathBuf> {
     let absolute = if path.is_absolute() { path } else { env::current_dir().ok()?.join(path) };
     absolute.canonicalize().ok().or(Some(absolute))
 }
+
+fn read_passphrase_prompt(prompt: &str) -> io::Result<ekphos::crypto::Passphrase> {
+    use std::io::{IsTerminal, Write};
+    if !io::stdin().is_terminal() {
+        let mut line = String::new();
+        io::stdin().read_line(&mut line)?;
+        while line.ends_with(['\n', '\r']) {
+            line.pop();
+        }
+        return Ok(ekphos::crypto::Passphrase::new(line));
+    }
+    let mut stderr = io::stderr();
+    write!(stderr, "{prompt}")?;
+    stderr.flush()?;
+    enable_raw_mode()?;
+    struct RawGuard;
+    impl Drop for RawGuard {
+        fn drop(&mut self) {
+            let _ = disable_raw_mode();
+        }
+    }
+    let _guard = RawGuard;
+    let mut buffer = String::new();
+    loop {
+        match crossterm::event::read()? {
+            crossterm::event::Event::Key(key) if key.kind == crossterm::event::KeyEventKind::Press => {
+                if key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL) && matches!(key.code, crossterm::event::KeyCode::Char('c' | 'C')) {
+                    drop(_guard);
+                    writeln!(stderr)?;
+                    return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+                }
+                match key.code {
+                    crossterm::event::KeyCode::Enter => break,
+                    crossterm::event::KeyCode::Backspace => {
+                        buffer.pop();
+                    }
+                    crossterm::event::KeyCode::Char(ch) => buffer.push(ch),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    drop(_guard);
+    writeln!(stderr)?;
+    Ok(ekphos::crypto::Passphrase::new(buffer))
+}
+
+fn run_cli_encrypt(rest: &[String]) -> io::Result<()> {
+    let Some(path_arg) = rest.first() else {
+        eprintln!("Usage: ekphos --encrypt <PATH>");
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "missing path"));
+    };
+    let path = resolve_path(path_arg).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid path"))?;
+    let content = fs::read_to_string(&path)?;
+    if ekphos::crypto::is_encrypted_content(&content) {
+        eprintln!("File is already encrypted: {}", path.display());
+        return Ok(());
+    }
+    let pass = read_passphrase_prompt("Password: ")?;
+    if pass.is_empty() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "password cannot be empty"));
+    }
+    let confirm = read_passphrase_prompt("Confirm password: ")?;
+    if pass != confirm {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "passwords do not match"));
+    }
+    let encrypted = ekphos::crypto::encrypt_note(&content, &pass).map_err(io::Error::other)?;
+    ekphos::vault::save_note(&path, &encrypted)?;
+    println!("Encrypted: {}", path.display());
+    Ok(())
+}
+
+fn run_cli_decrypt(rest: &[String]) -> io::Result<()> {
+    let mut to_stdout = false;
+    let mut path_arg: Option<&String> = None;
+    for arg in rest {
+        if arg == "--stdout" {
+            to_stdout = true;
+        } else if path_arg.is_none() {
+            path_arg = Some(arg);
+        }
+    }
+    let Some(path_arg) = path_arg else {
+        eprintln!("Usage: ekphos --decrypt [--stdout] <PATH>");
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "missing path"));
+    };
+    let path = resolve_path(path_arg).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid path"))?;
+    let content = fs::read_to_string(&path)?;
+    if !ekphos::crypto::is_encrypted_content(&content) {
+        if to_stdout {
+            print!("{content}");
+        } else {
+            eprintln!("File is not encrypted: {}", path.display());
+        }
+        return Ok(());
+    }
+    let pass = read_passphrase_prompt("Password: ")?;
+    let plaintext = ekphos::crypto::decrypt_note(&content, &pass).map_err(|err| io::Error::new(io::ErrorKind::PermissionDenied, err.to_string()))?;
+    if to_stdout {
+        print!("{plaintext}");
+    } else {
+        ekphos::vault::save_note(&path, &plaintext)?;
+        println!("Decrypted: {}", path.display());
+    }
+    Ok(())
+}
 fn main() -> io::Result<()> {
     let args: Vec<String> = env::args().collect();
     let mut initial_path: Option<PathBuf> = None;
@@ -285,6 +394,12 @@ fn main() -> io::Result<()> {
             }
             "--clean-cache" => {
                 return clean_cache();
+            }
+            "--encrypt" => {
+                return run_cli_encrypt(&args[2..]);
+            }
+            "--decrypt" => {
+                return run_cli_decrypt(&args[2..]);
             }
             arg if arg.starts_with('-') => {
                 eprintln!("Unknown option: {}", arg);

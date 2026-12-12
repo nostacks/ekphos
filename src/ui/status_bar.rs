@@ -187,6 +187,15 @@ pub fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
         }
     };
     let zen_indicator = if app.state.zen_mode { vec![Span::styled("zen  ", Style::default().fg(theme.info).add_modifier(Modifier::BOLD))] } else { vec![] };
+    let encryption_indicator = if app.current_note_is_locked() {
+        vec![Span::styled("◈ locked  ", Style::default().fg(theme.warning).add_modifier(Modifier::BOLD))]
+    } else if app.current_note_is_encrypted() {
+        vec![Span::styled("◈ encrypted  ", Style::default().fg(theme.success).add_modifier(Modifier::BOLD))]
+    } else if app.is_vault_unlocked() {
+        vec![Span::styled("◈ unlocked  ", Style::default().fg(theme.muted))]
+    } else {
+        vec![]
+    };
     let stats = Span::styled(format!("{} words", word_count), Style::default().fg(statusbar.mode));
     let position = Span::styled(format!("  {}%", percentage), Style::default().fg(statusbar.mode));
     let help_label = if app.editor.mode == Mode::Edit { "  F1 help " } else { "  ? help " };
@@ -201,6 +210,7 @@ pub fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
     let mut right_content = recording_indicator;
     right_content.extend(scan_indicator);
     right_content.extend(indexing_indicator);
+    right_content.extend(encryption_indicator);
     right_content.extend(zen_indicator);
     right_content.extend(vec![stats, position, help]);
     let content_width = if app.state.zen_mode { (area.width as usize).min(ZEN_MAX_WIDTH as usize) } else { area.width as usize };

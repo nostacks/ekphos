@@ -58,6 +58,7 @@ pub struct Note {
     pub created_time: Option<std::time::SystemTime>,
     pub frontmatter: Option<CompactFrontmatter>,
     pub content_start_line: usize,
+    pub encrypted: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -99,6 +100,9 @@ pub enum DialogState {
     ThemeSelector,
     EditorModeSelector,
     DiagramViewer,
+    UnlockNote,
+    SetEncryptionPassword,
+    ConfirmDecrypt,
 }
 
 /// State for the theme selector modal (opened with Ctrl+T). Live-previews the

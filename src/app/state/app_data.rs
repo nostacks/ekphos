@@ -15,6 +15,7 @@ pub struct App {
     pub tasks: TaskViewState,
     pub workers: WorkerSet,
     pub images: ImageService,
+    pub encryption: EncryptionState,
     pub state: UiState,
     pub(crate) memory_reclaim_pending: bool,
 }

@@ -111,12 +111,19 @@ pub(super) fn process_events(_terminal: &mut Terminal<CrosstermBackend<Box<dyn i
             }
             Event::FocusLost => app.note_focus_lost(),
             Event::Key(key) if key.kind == KeyEventKind::Press => {
+                app.record_encryption_activity();
                 if handle_key_event(app, key)? {
                     return Ok(true);
                 }
             }
-            Event::Mouse(mouse) => handle_mouse_event(app, mouse),
-            Event::Paste(text) => handle_paste_event(app, text),
+            Event::Mouse(mouse) => {
+                app.record_encryption_activity();
+                handle_mouse_event(app, mouse);
+            }
+            Event::Paste(text) => {
+                app.record_encryption_activity();
+                handle_paste_event(app, text);
+            }
             Event::Resize(_, _) => {}
             _ => {}
         }

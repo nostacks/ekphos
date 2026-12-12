@@ -97,6 +97,7 @@ impl App {
         self.vault.replace(vault);
         self.vault.catalog_generation = self.vault.catalog_generation.wrapping_add(1);
         self.vault.body_cache.retain_valid(&self.vault.inner);
+        self.encryption.retain_valid(&self.vault.inner);
         let mut previous_notes: HashMap<NoteId, Note> = std::mem::take(&mut self.vault.notes).into_iter().map(|note| (note.id, note)).collect();
         self.vault.file_tree.clear();
         self.vault.file_tree = self.build_tree_from_catalog(catalog, 0);
@@ -198,6 +199,7 @@ impl App {
                         created_time: note.created_time,
                         frontmatter,
                         content_start_line: note.content_start_line,
+                        encrypted: note.encrypted,
                     });
                     items.push(FileTreeItem::Note { note_id: note.metadata.id, depth });
                 }
@@ -219,18 +221,68 @@ impl App {
             self.document.active_note_id = None;
             self.document.active_fingerprint = None;
             self.document.active_document = None;
+            self.encryption.active_note_locked = false;
             return true;
         };
         self.load_note_body(note_id)
     }
     pub(super) fn load_note_body(&mut self, note_id: NoteId) -> bool {
-        if self.document.active_note_id == Some(note_id) && self.document.active_document.is_some() && self.document.active_fingerprint == self.vault.fingerprint(note_id) && self.vault.validate(note_id).is_ok() {
+        let is_encrypted = self.is_note_encrypted(note_id);
+        if self.document.active_note_id == Some(note_id) && !self.encryption.active_note_locked && self.document.active_document.is_some() && self.document.active_fingerprint == self.vault.fingerprint(note_id) && self.vault.validate(note_id).is_ok() {
             return true;
         }
         let request_generation = self.document.document_generation.wrapping_add(1);
         self.document.document_generation = request_generation;
+
+        if is_encrypted {
+            match self.decrypt_note_with_cached_keys(note_id) {
+                Ok(body) => {
+                    if self.document.document_generation != request_generation {
+                        return false;
+                    }
+                    self.stash_active_document(note_id);
+                    self.document.active_note_id = Some(note_id);
+                    self.document.active_fingerprint = self.vault.fingerprint(note_id);
+                    self.document.active_document = Some(DocumentSnapshot::new(body));
+                    self.encryption.active_note_locked = false;
+                    return true;
+                }
+                Err(DecryptCachedError::Locked | DecryptCachedError::WrongSessionPassphrase) => {
+                    self.stash_active_document(note_id);
+                    self.document.active_note_id = Some(note_id);
+                    self.document.active_fingerprint = None;
+                    self.document.active_document = None;
+                    self.document.document_parse_key = None;
+                    self.document.content_items.clear();
+                    self.document.document_tables.clear();
+                    self.document.document_links.clear();
+                    self.document.document_link_ranges.clear();
+                    self.document.outline.clear();
+                    self.evict_document_services();
+                    self.encryption.active_note_locked = true;
+                    return true;
+                }
+                Err(DecryptCachedError::Vault(error)) => {
+                    self.show_error_toast(format!("Could not load note: {error}"));
+                    self.encryption.active_note_locked = true;
+                    return false;
+                }
+                Err(DecryptCachedError::Crypto(error)) => {
+                    self.show_error_toast(format!("Could not decrypt note: {error}"));
+                    self.encryption.active_note_locked = true;
+                    return false;
+                }
+            }
+        }
+
         let body = match self.vault.body_cache.take_or_load(&self.vault.inner, note_id) {
             Ok(body) => body,
+            Err(crate::vault::VaultError::Encrypted(_)) => {
+                if let Some(index) = self.note_index_for_id(note_id) {
+                    self.vault.notes[index].encrypted = true;
+                }
+                return self.load_note_body(note_id);
+            }
             Err(error) => {
                 self.show_error_toast(format!("Could not load note: {error}"));
                 return false;
@@ -239,17 +291,22 @@ impl App {
         if self.document.document_generation != request_generation {
             return false;
         }
-        if let (Some(old_id), Some(old_document)) = (self.document.active_note_id, self.document.active_document.take()) {
-            if old_id != note_id {
-                if let Some(fingerprint) = self.vault.fingerprint(old_id) {
-                    self.vault.body_cache.insert(old_id, fingerprint, old_document.into_body());
-                }
-            }
-        }
+        self.stash_active_document(note_id);
         self.document.active_note_id = Some(note_id);
         self.document.active_fingerprint = self.vault.fingerprint(note_id);
         self.document.active_document = Some(DocumentSnapshot::new(body));
+        self.encryption.active_note_locked = false;
         true
+    }
+    fn stash_active_document(&mut self, incoming_note_id: NoteId) {
+        if let (Some(old_id), Some(old_document)) = (self.document.active_note_id, self.document.active_document.take()) {
+            if old_id != incoming_note_id {
+                if let Some(fingerprint) = self.vault.fingerprint(old_id) {
+                    let old_encrypted = self.is_note_encrypted(old_id);
+                    self.vault.body_cache.insert_with_encrypted(old_id, fingerprint, old_document.into_body(), old_encrypted);
+                }
+            }
+        }
     }
     pub(crate) fn replace_active_body(&mut self, body: String) {
         let Some(note_id) = self.current_note().map(|note| note.id) else {
@@ -267,21 +324,42 @@ impl App {
         self.vault.body_cache.invalidate(note_id);
         if let Ok(catalog_note) = self.vault.refresh_note(note_id) {
             self.document.active_fingerprint = Some(catalog_note.fingerprint);
+            let active_body = self.document.active_document.as_ref().map(DocumentSnapshot::body_arc);
             if let Some(index) = self.note_index_for_id(note_id) {
                 let note = &mut self.vault.notes[index];
+                note.encrypted = catalog_note.encrypted;
                 note.file_size = catalog_note.metadata.file_size;
                 note.modified_time = catalog_note.modified_time;
                 note.created_time = catalog_note.created_time;
-                note.frontmatter = catalog_note.has_frontmatter.then(|| catalog_note.metadata.frontmatter.into());
-                note.content_start_line = catalog_note.content_start_line;
+                if !catalog_note.encrypted {
+                    note.frontmatter = catalog_note.has_frontmatter.then(|| catalog_note.metadata.frontmatter.into());
+                    note.content_start_line = catalog_note.content_start_line;
+                }
+            }
+            if catalog_note.encrypted {
+                if let Some(body) = active_body {
+                    self.encryption.decrypted_bodies.insert(note_id, (catalog_note.fingerprint, Arc::clone(&body)));
+                    self.apply_in_memory_frontmatter(note_id, &body);
+                }
             }
         }
     }
     pub(crate) fn persist_active_body(&mut self, body: String) -> bool {
-        let Some((note_id, path)) = self.current_note().and_then(|note| note.file_path.clone().map(|path| (note.id, path))) else {
+        let Some((note_id, path, encrypted)) = self.current_note().and_then(|note| note.file_path.clone().map(|path| (note.id, path, note.encrypted))) else {
             return false;
         };
-        if let Err(error) = crate::vault::save_note(&path, &body) {
+        let disk_content = if encrypted {
+            match self.encrypt_for_note(note_id, &body) {
+                Ok(envelope) => envelope,
+                Err(error) => {
+                    self.show_error_toast(error);
+                    return false;
+                }
+            }
+        } else {
+            body.clone()
+        };
+        if let Err(error) = crate::vault::save_note(&path, &disk_content) {
             self.show_error_toast(format!("Could not save note: {error}"));
             return false;
         }
@@ -943,6 +1021,22 @@ impl App {
         let mut updates = Vec::new();
         for file_path in md_files {
             let content = fs::read_to_string(&file_path).map_err(|error| format!("Could not read {}: {error}", file_path.display()))?;
+            if crate::crypto::is_encrypted_content(&content) {
+                let note_id = self.vault.notes.iter().find(|note| note.file_path.as_ref() == Some(&file_path)).map(|note| note.id);
+                let passphrase = note_id.and_then(|id| self.encryption.passphrase_for(id)).or(self.encryption.session_passphrase.as_ref());
+                let Some(passphrase) = passphrase else {
+                    continue;
+                };
+                let Ok(plaintext) = crate::crypto::decrypt_note(&content, passphrase) else {
+                    continue;
+                };
+                let modified_plain = self.replace_wiki_links_in_content(&plaintext, moves);
+                if modified_plain != plaintext {
+                    let re_encrypted = crate::crypto::encrypt_note(&modified_plain, passphrase).map_err(|error| format!("Could not re-encrypt {}: {error}", file_path.display()))?;
+                    updates.push(WikiLinkUpdate { path: file_path, original: content, modified: re_encrypted });
+                }
+                continue;
+            }
             let modified_content = self.replace_wiki_links_in_content(&content, moves);
             if modified_content != content {
                 updates.push(WikiLinkUpdate { path: file_path, original: content, modified: modified_content });

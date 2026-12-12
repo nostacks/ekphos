@@ -62,10 +62,13 @@ pub enum AppCommand {
     ToggleCanvasShortcuts,
     InsertTask,
     ToggleEditorFold,
+    ToggleEncryption,
+    LockVault,
+    ChangeEncryptionPassword,
 }
 
 impl AppCommand {
-    pub const ALL: [Self; 56] = [
+    pub const ALL: [Self; 59] = [
         Self::Quit,
         Self::FocusNext,
         Self::FocusPrevious,
@@ -122,6 +125,9 @@ impl AppCommand {
         Self::ToggleCanvasShortcuts,
         Self::InsertTask,
         Self::ToggleEditorFold,
+        Self::ToggleEncryption,
+        Self::LockVault,
+        Self::ChangeEncryptionPassword,
     ];
 
     pub const fn id(self) -> &'static str {
@@ -184,6 +190,9 @@ impl AppCommand {
             Self::ToggleCanvasShortcuts => "toggle_canvas_shortcuts",
             Self::InsertTask => "insert_task",
             Self::ToggleEditorFold => "toggle_editor_fold",
+            Self::ToggleEncryption => "toggle_encryption",
+            Self::LockVault => "lock_vault",
+            Self::ChangeEncryptionPassword => "change_encryption_password",
         }
     }
 
@@ -249,6 +258,9 @@ impl AppCommand {
             Self::ToggleCanvasShortcuts => &["f3"],
             Self::InsertTask => &["ctrl+l"],
             Self::ToggleEditorFold => &["tab"],
+            Self::ToggleEncryption => &["ctrl+e"],
+            Self::LockVault => &["ctrl+l"],
+            Self::ChangeEncryptionPassword => &["ctrl+shift+e"],
         }
     }
 

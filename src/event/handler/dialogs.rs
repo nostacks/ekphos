@@ -32,9 +32,7 @@ fn apply_text_dialog_key(input: &mut String, error: &mut Option<String>, key: cr
 /// Returns true if the app should quit.
 pub(super) fn handle_key_event(app: &mut App, key: crossterm::event::KeyEvent) -> io::Result<bool> {
     if app.is_launch_scanning() {
-        let should_quit = key.code == KeyCode::Esc
-            || (key.modifiers.contains(KeyModifiers::CONTROL) && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('C')))
-            || matches!(app.state.keymap.resolve(key, |command| command == AppCommand::Quit), KeyResolution::Command(AppCommand::Quit));
+        let should_quit = key.code == KeyCode::Esc || (key.modifiers.contains(KeyModifiers::CONTROL) && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('C'))) || matches!(app.state.keymap.resolve(key, |command| command == AppCommand::Quit), KeyResolution::Command(AppCommand::Quit));
         if should_quit {
             app.cancel_vault_scan();
             return Ok(true);
@@ -135,6 +133,21 @@ pub(super) fn handle_key_event(app: &mut App, key: crossterm::event::KeyEvent) -
             handle_diagram_viewer_key(app, key);
             return Ok(false);
         }
+        DialogState::UnlockNote => {
+            app.state.keymap.reset_pending();
+            handle_unlock_note_dialog(app, key);
+            return Ok(false);
+        }
+        DialogState::SetEncryptionPassword => {
+            app.state.keymap.reset_pending();
+            handle_set_encryption_password_dialog(app, key);
+            return Ok(false);
+        }
+        DialogState::ConfirmDecrypt => {
+            app.state.keymap.reset_pending();
+            handle_confirm_decrypt_dialog(app, key);
+            return Ok(false);
+        }
         DialogState::None => {}
     }
     if app.state.show_welcome {
@@ -195,6 +208,83 @@ pub(super) fn handle_editor_mode_selector(app: &mut App, key: crossterm::event::
         KeyCode::Char('s') => app.state.editor_mode_selected = EditingMode::Standard,
         KeyCode::Char('v') => app.state.editor_mode_selected = EditingMode::Vim,
         KeyCode::Char('h') => app.state.editor_mode_selected = EditingMode::Helix,
+        _ => {}
+    }
+}
+
+pub(super) fn handle_unlock_note_dialog(app: &mut App, key: crossterm::event::KeyEvent) {
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        match key.code {
+            KeyCode::Char('u') | KeyCode::Char('U') => {
+                app.encryption.prompt.primary.clear();
+                app.state.dialog_error = None;
+                return;
+            }
+            KeyCode::Char('v') | KeyCode::Char('V') => {
+                if let Ok(Some(text)) = app.clipboard().get_text() {
+                    let sanitized: String = text.chars().filter(|&ch| ch != '\r' && ch != '\n').collect();
+                    app.encryption.prompt.primary.push_str(&sanitized);
+                    app.state.dialog_error = None;
+                }
+                return;
+            }
+            _ => {}
+        }
+    }
+    match apply_text_dialog_key(&mut app.encryption.prompt.primary, &mut app.state.dialog_error, key, true) {
+        DialogCommand::Submit => {
+            app.submit_unlock_dialog();
+            if app.editor.mode == Mode::Edit {
+                update_cursor_style(app);
+            }
+        }
+        DialogCommand::Cancel => app.close_encryption_dialog(),
+        DialogCommand::Edited | DialogCommand::Ignore => {}
+    }
+}
+
+pub(super) fn handle_set_encryption_password_dialog(app: &mut App, key: crossterm::event::KeyEvent) {
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        match key.code {
+            KeyCode::Char('u') | KeyCode::Char('U') => {
+                app.encryption.prompt.active_input_mut().clear();
+                app.state.dialog_error = None;
+                return;
+            }
+            KeyCode::Char('v') | KeyCode::Char('V') => {
+                if let Ok(Some(text)) = app.clipboard().get_text() {
+                    let sanitized: String = text.chars().filter(|&ch| ch != '\r' && ch != '\n').collect();
+                    app.encryption.prompt.active_input_mut().push_str(&sanitized);
+                    app.state.dialog_error = None;
+                }
+                return;
+            }
+            _ => {}
+        }
+    }
+    match key.code {
+        KeyCode::Tab | KeyCode::BackTab | KeyCode::Up | KeyCode::Down => {
+            app.encryption.prompt.active_field = match app.encryption.prompt.active_field {
+                crate::app::PasswordField::Primary => crate::app::PasswordField::Confirm,
+                crate::app::PasswordField::Confirm => crate::app::PasswordField::Primary,
+            };
+            app.state.dialog_error = None;
+            return;
+        }
+        _ => {}
+    }
+    let input = app.encryption.prompt.active_input_mut();
+    match apply_text_dialog_key(input, &mut app.state.dialog_error, key, true) {
+        DialogCommand::Submit => app.submit_set_password_dialog(),
+        DialogCommand::Cancel => app.close_encryption_dialog(),
+        DialogCommand::Edited | DialogCommand::Ignore => {}
+    }
+}
+
+pub(super) fn handle_confirm_decrypt_dialog(app: &mut App, key: crossterm::event::KeyEvent) {
+    match key.code {
+        KeyCode::Enter | KeyCode::Char('y') | KeyCode::Char('Y') => app.confirm_decrypt_target(),
+        KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') => app.close_encryption_dialog(),
         _ => {}
     }
 }

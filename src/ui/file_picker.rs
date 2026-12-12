@@ -23,6 +23,7 @@ pub struct SearchPickerView<'a> {
     pub style: StyleMode,
     pub keymap: &'a Keymap,
     pub picker: &'a SearchPickerState,
+    pub has_locked_encrypted: bool,
 }
 
 pub struct SearchPickerRender {
@@ -54,7 +55,7 @@ pub fn render_search_picker(f: &mut Frame, view: SearchPickerView<'_>) -> Option
     let popup_area = Rect::new(popup_x, popup_y, popup_width, popup_height);
     let card_area = prepare_modal_dialog(f, view.style, theme, popup_area, true);
     let surface = dialog_surface(view.style, theme, theme.background_secondary);
-    let count_text = if results_len == 0 {
+    let mut count_text = if results_len == 0 {
         if *search_in_progress {
             " ... ".to_string()
         } else {
@@ -63,34 +64,20 @@ pub fn render_search_picker(f: &mut Frame, view: SearchPickerView<'_>) -> Option
     } else {
         format!(" {}/{} ", selected_index + 1, results_len)
     };
+    if *mode == SearchPickerMode::Content && view.has_locked_encrypted {
+        count_text = format!(" locked notes skipped  {}", count_text.trim_start());
+    }
     let bottom_title = Line::from(Span::styled(count_text, Style::default().fg(theme.muted))).right_aligned();
-    let popup_block = dialog_block(
-        view.style,
-        theme,
-        Line::from(format!(" Search ({}) ", view.keymap.binding_label(AppCommand::OpenQuickSearch))),
-        Some(bottom_title),
-        theme.info,
-        Some(theme.background_secondary),
-        false,
-    );
+    let popup_block = dialog_block(view.style, theme, Line::from(format!(" Search ({}) ", view.keymap.binding_label(AppCommand::OpenQuickSearch))), Some(bottom_title), theme.info, Some(theme.background_secondary), false);
     let inner_area = popup_block.inner(popup_area);
     f.render_widget(popup_block, popup_area);
     let placeholder = if *mode == SearchPickerMode::Files { "Search notes…" } else { "Search content…" };
-    let input_line = if query.is_empty() {
-        Line::from(Span::styled(placeholder, Style::default().fg(theme.muted)))
-    } else {
-        Line::from(vec![Span::styled(query.clone(), Style::default().fg(theme.foreground)), Span::styled("█", Style::default().fg(theme.primary))])
-    };
+    let input_line = if query.is_empty() { Line::from(Span::styled(placeholder, Style::default().fg(theme.muted))) } else { Line::from(vec![Span::styled(query.clone(), Style::default().fg(theme.foreground)), Span::styled("█", Style::default().fg(theme.primary))]) };
     let active_tab = Style::default().fg(theme.dialog.title).add_modifier(Modifier::BOLD);
     let inactive_tab = Style::default().fg(theme.muted);
     let files_style = if *mode == SearchPickerMode::Files { active_tab } else { inactive_tab };
     let content_style = if *mode == SearchPickerMode::Content { active_tab } else { inactive_tab };
-    let header_lines = vec![
-        Line::from(""),
-        input_line,
-        Line::from(""),
-        Line::from(vec![Span::styled("Files", files_style), Span::raw("   "), Span::styled("Content", content_style)]),
-    ];
+    let header_lines = vec![Line::from(""), input_line, Line::from(""), Line::from(vec![Span::styled("Files", files_style), Span::raw("   "), Span::styled("Content", content_style)])];
     let header_height = header_lines.len() as u16;
     let header_area = Rect::new(inner_area.x, inner_area.y, inner_area.width, header_height);
     let header = Paragraph::new(header_lines).style(Style::default().bg(surface));

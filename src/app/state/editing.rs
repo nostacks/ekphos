@@ -14,6 +14,12 @@ impl App {
     }
 
     pub fn enter_edit_mode(&mut self) {
+        if self.current_note_is_locked() {
+            if let Some(note_id) = self.current_note().map(|note| note.id) {
+                self.open_unlock_dialog(UnlockAction::EditNote { note_id });
+            }
+            return;
+        }
         if let Some(ref worker) = self.workers.highlight {
             worker.cancel();
         }
@@ -285,7 +291,7 @@ impl App {
     }
 
     pub fn has_unsaved_changes(&self) -> bool {
-        if let Some(body) = self.current_note().and_then(|note| note.file_path.as_ref()).and_then(|path| std::fs::read_to_string(path).ok()) {
+        if let Some(body) = self.current_note().and_then(|note| self.read_cached_or_plain_body(note.id)) {
             let mut note_lines = body.lines();
             (0..self.editor.line_count()).any(|row| self.editor.line(row) != note_lines.next()) || note_lines.next().is_some()
         } else {

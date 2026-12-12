@@ -32,7 +32,7 @@ impl App {
                     if generation_signal.load(Ordering::Acquire) != generation {
                         return None;
                     }
-                    let body = fs::read_to_string(&source.absolute_path).ok().map(Arc::<str>::from);
+                    let body = fs::read_to_string(&source.absolute_path).ok().filter(|text| !crate::crypto::is_encrypted_content(text)).map(Arc::<str>::from);
                     loaded += 1;
                     progress.store(loaded, Ordering::Relaxed);
                     body
@@ -108,7 +108,7 @@ impl App {
         self.vault
             .notes
             .iter()
-            .filter(|note| note.kind.is_markdown())
+            .filter(|note| note.kind.is_markdown() && !note.encrypted)
             .filter_map(|note| {
                 let absolute_path = note.file_path.clone()?;
                 let relative_path = absolute_path.strip_prefix(&notes_dir).ok()?.to_string_lossy().to_string().into_boxed_str();
@@ -120,18 +120,45 @@ impl App {
 
     #[doc(hidden)]
     pub fn headless_content_search_hits(&self, query: &str) -> Vec<search::SearchHit> {
-        let sources = self.content_search_sources();
+        let sources = self.content_search_sources_snapshot();
         search::search_sources(&sources, query, self.search.search_index.as_deref(), || false).unwrap_or_default()
     }
-    fn content_search_sources(&self) -> Arc<[search::ContentSearchSource]> {
-        self.vault.notes.iter().filter(|note| note.kind.is_markdown()).filter_map(|note| Some(search::ContentSearchSource { note_id: note.id, title: note.title.clone().into_boxed_str(), absolute_path: note.file_path.clone()? })).collect::<Vec<_>>().into()
+    fn content_search_sources_snapshot(&self) -> Arc<[search::ContentSearchSource]> {
+        self.vault
+            .notes
+            .iter()
+            .filter(|note| note.kind.is_markdown())
+            .filter_map(|note| {
+                let absolute_path = note.file_path.clone()?;
+                if note.encrypted {
+                    let body = self.read_cached_or_plain_body(note.id)?;
+                    Some(search::ContentSearchSource { note_id: note.id, title: note.title.clone().into_boxed_str(), absolute_path, in_memory_body: Some(body) })
+                } else {
+                    Some(search::ContentSearchSource { note_id: note.id, title: note.title.clone().into_boxed_str(), absolute_path, in_memory_body: None })
+                }
+            })
+            .collect::<Vec<_>>()
+            .into()
+    }
+    fn content_search_sources_with_unlocked(&self, unlocked: &HashMap<NoteId, Arc<str>>) -> Arc<[search::ContentSearchSource]> {
+        self.vault
+            .notes
+            .iter()
+            .filter(|note| note.kind.is_markdown())
+            .filter_map(|note| {
+                let absolute_path = note.file_path.clone()?;
+                if note.encrypted {
+                    let body = unlocked.get(&note.id).cloned()?;
+                    Some(search::ContentSearchSource { note_id: note.id, title: note.title.clone().into_boxed_str(), absolute_path, in_memory_body: Some(body) })
+                } else {
+                    Some(search::ContentSearchSource { note_id: note.id, title: note.title.clone().into_boxed_str(), absolute_path, in_memory_body: None })
+                }
+            })
+            .collect::<Vec<_>>()
+            .into()
     }
     fn search_body(&self, note_id: NoteId) -> Option<Arc<str>> {
-        if self.document.active_note_id == Some(note_id) {
-            return self.document.active_document.as_ref().map(DocumentSnapshot::body_arc);
-        }
-        let path = self.vault.note_by_id(note_id)?.file_path.as_ref()?;
-        fs::read_to_string(path).ok().map(Arc::from)
+        self.read_cached_or_plain_body(note_id)
     }
     fn hydrate_search_hits(&self, requested: &[(usize, search::SearchHit)]) -> Vec<HydratedSearchResult> {
         let mut by_note: HashMap<NoteId, Vec<(usize, usize, search::SearchHit)>> = HashMap::new();
@@ -239,7 +266,8 @@ impl App {
     /// Returns scroll direction: -1 for up, 1 for down, 0 for no scroll.
     pub fn get_auto_scroll_direction(&self, mouse_y: u16) -> i8 {
         const SCROLL_THRESHOLD: u16 = 2;
-        let (inner_y, inner_height) = if self.state.zen_mode { (self.editor.editor_area.y, self.editor.editor_area.height) } else { (self.editor.editor_area.y.saturating_add(self.state.config.style.top_inset()), self.editor.editor_area.height.saturating_sub(self.state.config.style.vertical_inset())) };
+        let (inner_y, inner_height) =
+            if self.state.zen_mode { (self.editor.editor_area.y, self.editor.editor_area.height) } else { (self.editor.editor_area.y.saturating_add(self.state.config.style.top_inset()), self.editor.editor_area.height.saturating_sub(self.state.config.style.vertical_inset())) };
         if inner_height == 0 {
             return 0;
         }
@@ -383,7 +411,8 @@ impl App {
             *content_preview = None;
             *hydration_key = None;
         }
-        let sources = self.content_search_sources();
+        let unlocked = self.unlocked_encrypted_bodies();
+        let sources = self.content_search_sources_with_unlocked(&unlocked);
         let worker = self.workers.search.get_or_insert_with(SearchWorker::new);
         worker.submit(search_id, self.search.search_generation, query, sources, self.search.search_index.clone());
     }

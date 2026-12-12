@@ -5,29 +5,36 @@ impl App {
         self.graph.activate();
         self.graph.graph_index_generation = self.graph.graph_index_generation.wrapping_add(1);
         let generation = self.graph.graph_index_generation;
-        let sources: Vec<GraphSourceFile> = self
-            .vault
-            .notes
-            .iter()
-            .enumerate()
-            .filter(|(_, note)| note.kind.is_markdown())
-            .filter_map(|(note_index, note)| {
-                let absolute_path = note.file_path.clone()?;
-                let fingerprint = self.vault.fingerprint(note.id)?;
-                Some(GraphSourceFile {
-                    metadata: GraphSourceMetadata {
-                        note_id: note.id,
-                        title: note.title.clone(),
-                        path: self.get_wiki_path_for_note(note_index).unwrap_or_else(|| note.title.clone()),
-                        tags: note.frontmatter.as_ref().map(|frontmatter| frontmatter.tags.iter().map(|tag| tag.to_string()).collect()).unwrap_or_default(),
-                    },
-                    absolute_path,
-                    fingerprint: GraphFileFingerprint { size: fingerprint.size, modified_nanos: fingerprint.modified_nanos.map(std::num::NonZeroU64::get).unwrap_or(0) },
-                })
-            })
-            .collect();
+        let unlocked = self.unlocked_encrypted_bodies();
+        let mut sources = Vec::new();
+        let mut ephemeral = Vec::new();
+        for (note_index, note) in self.vault.notes.iter().enumerate() {
+            if !note.kind.is_markdown() {
+                continue;
+            }
+            let wiki_path = self.get_wiki_path_for_note(note_index).unwrap_or_else(|| note.title.clone());
+            if note.encrypted {
+                if let Some(body) = unlocked.get(&note.id) {
+                    let (fm, _) = crate::vault::Frontmatter::parse(body);
+                    let tags = fm.map(|f| f.tags).unwrap_or_default();
+                    ephemeral.push((GraphSourceMetadata { note_id: note.id, title: note.title.clone(), path: wiki_path, tags }, Arc::clone(body)));
+                }
+                continue;
+            }
+            let Some(absolute_path) = note.file_path.clone() else {
+                continue;
+            };
+            let Some(fingerprint) = self.vault.fingerprint(note.id) else {
+                continue;
+            };
+            sources.push(GraphSourceFile {
+                metadata: GraphSourceMetadata { note_id: note.id, title: note.title.clone(), path: wiki_path, tags: note.frontmatter.as_ref().map(|frontmatter| frontmatter.tags.iter().map(|tag| tag.to_string()).collect()).unwrap_or_default() },
+                absolute_path,
+                fingerprint: GraphFileFingerprint { size: fingerprint.size, modified_nanos: fingerprint.modified_nanos.map(std::num::NonZeroU64::get).unwrap_or(0) },
+            });
+        }
         let cache_path = self.graph_cache_path("graph_index.bin");
-        self.workers.graph.get_or_insert_with(GraphWorker::new).submit_build(generation, sources, cache_path);
+        self.workers.graph.get_or_insert_with(GraphWorker::new).submit_build_with_ephemeral(generation, sources, ephemeral, cache_path);
         self.graph.graph_index = None;
         self.graph.graph_layout_generation = self.graph.graph_layout_generation.wrapping_add(1);
         self.graph.graph_view.global_positions = Vec::new();
@@ -111,7 +118,8 @@ impl App {
         self.graph.graph_layout_generation = self.graph.graph_layout_generation.wrapping_add(1);
         let generation = self.graph.graph_layout_generation;
         let cache_path = self.graph_cache_path("graph_layout.bin");
-        self.workers.graph.get_or_insert_with(GraphWorker::new).submit_layout(generation, index, projection, cache_path);
+        let allow_disk_cache = !self.encryption.is_unlocked() || !self.has_any_encrypted_notes();
+        self.workers.graph.get_or_insert_with(GraphWorker::new).submit_layout_with_cache(generation, index, projection, cache_path, allow_disk_cache);
         self.graph.graph_view.layout_pending = true;
     }
 

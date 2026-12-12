@@ -7,9 +7,10 @@ pub fn render_content(f: &mut Frame, app: &mut App, area: Rect) {
     let skip_images = app.state.dialog != DialogState::None || app.state.show_welcome || app.state.show_changelog;
     let theme_snapshot = app.state.theme.clone();
     let theme = &theme_snapshot;
-    let accent = if app.editor.floating_cursor_mode { theme.warning } else { theme.primary };
+    let accent = if app.current_note_is_locked() || app.editor.floating_cursor_mode { theme.warning } else { theme.primary };
     let floating_indicator = if app.editor.floating_cursor_mode { " [FLOAT] " } else { "" };
-    let title = app.current_note().map(|n| format!(" {}{} ", n.title, floating_indicator)).unwrap_or_else(|| format!(" Content{} ", floating_indicator));
+    let encrypted_indicator = if app.current_note_is_encrypted() { "◈ " } else { "" };
+    let title = app.current_note().map(|n| format!(" {}{}{} ", encrypted_indicator, n.title, floating_indicator)).unwrap_or_else(|| format!(" Content{} ", floating_indicator));
 
     const ZEN_MAX_WIDTH: u16 = 95;
     let inner_area = if app.state.zen_mode {
@@ -27,6 +28,11 @@ pub fn render_content(f: &mut Frame, app: &mut App, area: Rect) {
     };
     app.editor.editor_area = if app.state.zen_mode { inner_area } else { area };
     app.state.inline_image_rects.clear();
+    if app.current_note_is_locked() {
+        render_locked_note_view(f, app, theme, inner_area);
+        app.finish_image_frame();
+        return;
+    }
     if app.document.content_items.is_empty() {
         app.finish_image_frame();
         return;
@@ -444,4 +450,29 @@ fn visible_code_block_highlights(app: &mut App, visible_indices: &[usize]) -> st
         }
     }
     highlights
+}
+
+fn render_locked_note_view(f: &mut Frame, app: &App, theme: &Theme, inner_area: Rect) {
+    if inner_area.width == 0 || inner_area.height == 0 {
+        return;
+    }
+    let kind_label = app.current_note().map(|note| note.kind.display_name().to_lowercase()).unwrap_or_else(|| "note".to_string());
+    let mismatch = app.current_note().is_some_and(|note| app.encryption.mismatch_notes.contains(&note.id));
+    let detail = if mismatch { "This file uses a different password than your current session." } else { "Encrypted on disk. Enter your password to read or edit." };
+    let edit_key = app.state.keymap.binding_label(crate::keybindings::AppCommand::EditNote);
+    let decrypt_key = app.state.keymap.binding_label(crate::keybindings::AppCommand::ToggleEncryption);
+    let key_style = Style::default().fg(theme.foreground).add_modifier(Modifier::BOLD);
+    let label_style = Style::default().fg(theme.muted);
+    let lines = vec![
+        Line::from(Span::styled(format!("◈  Encrypted {kind_label}"), Style::default().fg(theme.warning).add_modifier(Modifier::BOLD))),
+        Line::from(""),
+        Line::from(Span::styled(detail, Style::default().fg(theme.muted))),
+        Line::from(""),
+        Line::from(vec![Span::styled("Enter", key_style), Span::styled(" unlock   ", label_style), Span::styled(edit_key, key_style), Span::styled(" unlock and edit   ", label_style), Span::styled(decrypt_key, key_style), Span::styled(" decrypt", label_style)]),
+    ];
+    let block_height = lines.len() as u16;
+    let top_padding = inner_area.height.saturating_sub(block_height) / 2;
+    let rect = Rect { x: inner_area.x, y: inner_area.y.saturating_add(top_padding), width: inner_area.width, height: inner_area.height.saturating_sub(top_padding) };
+    let widget = Paragraph::new(lines).alignment(ratatui::layout::Alignment::Center).wrap(Wrap { trim: true });
+    f.render_widget(widget, rect);
 }

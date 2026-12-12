@@ -6,6 +6,10 @@ pub enum Command {
     Quit,
     WriteQuit,
     ForceQuit,
+    Encrypt,
+    Decrypt,
+    Lock,
+    ChangePassword,
     GoToLine(usize),
     Substitute { pattern: String, replacement: String, flags: SubstituteFlags },
 }
@@ -50,6 +54,10 @@ pub fn parse_command(input: &str) -> Option<Command> {
         "q" => return Some(Command::Quit),
         "wq" | "x" => return Some(Command::WriteQuit),
         "q!" => return Some(Command::ForceQuit),
+        "encrypt" => return Some(Command::Encrypt),
+        "decrypt" => return Some(Command::Decrypt),
+        "lock" => return Some(Command::Lock),
+        "passwd" | "password" => return Some(Command::ChangePassword),
         _ => {}
     }
     if let Ok(line) = input.parse::<usize>() {
