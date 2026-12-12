@@ -4,6 +4,10 @@ Notable Ekphos changes are summarized here. The in-app “What’s new” dialog
 
 ## [Unreleased]
 
+### Announcement
+
+Happy holidays! There's an easter egg in the welcome dialog :) Turn it off with `easter_egg = false`.
+
 ## [0.70.10] - 2026-12-12
 
 ### Summary

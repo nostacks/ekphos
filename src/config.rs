@@ -94,6 +94,8 @@ pub struct GeneralConfig {
     pub show_tree_lines: bool,
     #[serde(default)]
     pub auto_lock_minutes: u32,
+    #[serde(default = "default_easter_egg")]
+    pub easter_egg: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EditorConfig {
@@ -288,6 +290,9 @@ fn default_floating_cursor() -> bool {
 fn default_show_tree_lines() -> bool {
     true
 }
+fn default_easter_egg() -> bool {
+    true
+}
 impl Default for GeneralConfig {
     fn default() -> Self {
         Self {
@@ -319,6 +324,7 @@ impl Default for GeneralConfig {
             style: StyleMode::default(),
             show_tree_lines: default_show_tree_lines(),
             auto_lock_minutes: 0,
+            easter_egg: default_easter_egg(),
         }
     }
 }
@@ -1423,6 +1429,13 @@ mod tests {
         assert!(config.show_tree_lines);
         let config: Config = toml::from_str("[general]\nshow_tree_lines = false\n").unwrap();
         assert!(!config.show_tree_lines);
+    }
+    #[test]
+    fn easter_egg_defaults_on_and_can_be_turned_off() {
+        let config: Config = toml::from_str("notes_dir = '/tmp/notes'").unwrap();
+        assert!(config.easter_egg);
+        let config: Config = toml::from_str("[general]\neaster_egg = false\n").unwrap();
+        assert!(!config.easter_egg);
     }
     #[test]
     fn panel_widths_default_when_missing_from_toml() {

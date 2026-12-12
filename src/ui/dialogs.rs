@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Margin, Rect},
     style::{Modifier, Style},
@@ -6,7 +8,8 @@ use ratatui::{
     Frame,
 };
 
-use super::panel::{dialog_block, dialog_list_rail_area, flat_input_surface, prepare_modal_dialog};
+use super::panel::{dialog_block, dialog_list_rail_area, dialog_surface, flat_input_surface, prepare_modal_dialog};
+use super::welcome_snow::render_welcome_snow;
 use crate::app::App;
 use crate::config::{EditingMode, StyleMode, Theme};
 use crate::keybindings::{AppCommand, KeybindingFallback};
@@ -210,15 +213,17 @@ fn render_flat_title(theme: &Theme, inner_width: u16) -> Vec<Line<'static>> {
         .collect()
 }
 
-pub fn render_welcome_dialog(f: &mut Frame, theme: &Theme, style: StyleMode) {
+pub fn render_welcome_dialog(f: &mut Frame, theme: &Theme, style: StyleMode, snow: Option<Duration>) {
     let area = f.area();
     let dialog_theme = &theme.dialog;
     let dialog_width = 62.min(area.width.saturating_sub(4));
-    let dialog_height = 24.min(area.height.saturating_sub(4));
+    let vertical_margin = if snow.is_some() { 2 } else { 4 };
+    let dialog_height = 24.min(area.height.saturating_sub(vertical_margin));
     let dialog_area = Rect { x: (area.width.saturating_sub(dialog_width)) / 2, y: (area.height.saturating_sub(dialog_height)) / 2, width: dialog_width, height: dialog_height };
-    prepare_modal_dialog(f, style, theme, dialog_area, false);
+    let card_area = prepare_modal_dialog(f, style, theme, dialog_area, false);
     let block = dialog_block(style, theme, Line::from(" Welcome "), None, dialog_theme.border, Some(dialog_theme.background), false);
-    let inner_width = block.inner(dialog_area).width;
+    let inner = block.inner(dialog_area);
+    let inner_width = inner.width;
     let mut welcome_text = vec![Line::from("")];
     welcome_text.extend(render_flat_title(theme, inner_width));
     welcome_text.extend(vec![
@@ -237,6 +242,14 @@ pub fn render_welcome_dialog(f: &mut Frame, theme: &Theme, style: StyleMode) {
     ]);
     let welcome = Paragraph::new(welcome_text).block(block).alignment(Alignment::Center);
     f.render_widget(welcome, dialog_area);
+    if let Some(elapsed) = snow {
+        let sky = match style {
+            StyleMode::Flat => Rect::new(card_area.x, inner.y, card_area.width, card_area.bottom().saturating_sub(inner.y)),
+            StyleMode::Outlined => dialog_area.inner(Margin::new(1, 1)),
+        };
+        let logo = Rect::new(inner.x, inner.y.saturating_add(1), inner.width, TITLE_MAIN.len() as u16).intersection(inner);
+        render_welcome_snow(f.buffer_mut(), theme, dialog_surface(style, theme, dialog_theme.background), sky, logo, elapsed);
+    }
 }
 
 fn release_notes<'a>(markdown: &'a str, version: &str) -> Option<&'a str> {

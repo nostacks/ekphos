@@ -1037,6 +1037,7 @@ impl DerefMut for GraphState {
 pub struct UiState {
     pub focus: Focus,
     pub show_welcome: bool,
+    pub(crate) welcome_snow: Option<WelcomeSnow>,
     pub show_changelog: bool,
     pub theme: Theme,
     pub appearance: Option<Appearance>,

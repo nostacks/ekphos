@@ -18,6 +18,7 @@ mod task_view;
 mod theme_picker;
 mod toast;
 mod tree_guides;
+mod welcome_snow;
 mod wiki_autocomplete;
 
 use ratatui::{
@@ -148,7 +149,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
         DialogState::ConfirmDecrypt => render_confirm_decrypt_dialog(f, app),
         DialogState::None => {
             if app.state.show_welcome {
-                render_welcome_dialog(f, &app.state.theme, app.state.config.style);
+                render_welcome_dialog(f, &app.state.theme, app.state.config.style, app.state.welcome_snow.as_ref().map(|snow| snow.elapsed()));
             } else if app.state.show_changelog {
                 let action = render_changelog_dialog(f, app);
                 app.state.changelog_scroll = action.scroll;

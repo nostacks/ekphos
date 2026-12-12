@@ -212,7 +212,7 @@ fn scale_rgb_tuple((r, g, b): (u8, u8, u8), factor_255: u16) -> (u8, u8, u8) {
     (((u16::from(r) * factor_255) / 255) as u8, ((u16::from(g) * factor_255) / 255) as u8, ((u16::from(b) * factor_255) / 255) as u8)
 }
 
-fn blend_rgb((r1, g1, b1): (u8, u8, u8), (r2, g2, b2): (u8, u8, u8), weight_255: u16) -> Color {
+pub(super) fn blend_rgb((r1, g1, b1): (u8, u8, u8), (r2, g2, b2): (u8, u8, u8), weight_255: u16) -> Color {
     let inv = 255 - weight_255;
     Color::Rgb(((u16::from(r1) * inv + u16::from(r2) * weight_255) / 255) as u8, ((u16::from(g1) * inv + u16::from(g2) * weight_255) / 255) as u8, ((u16::from(b1) * inv + u16::from(b2) * weight_255) / 255) as u8)
 }

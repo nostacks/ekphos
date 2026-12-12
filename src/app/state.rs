@@ -253,6 +253,7 @@ impl AppBuilder {
             state: UiState {
                 focus: if sidebar_collapsed { Focus::Content } else { Focus::Sidebar },
                 show_welcome,
+                welcome_snow: None,
                 show_changelog,
                 theme,
                 appearance,
@@ -314,6 +315,8 @@ mod vault;
 mod vault_scan;
 pub use vault_scan::VaultScanStatus;
 pub(crate) use vault_scan::{VaultScan, VaultScanKind};
+mod welcome_snow;
+pub(crate) use welcome_snow::WelcomeSnow;
 fn get_image_cache_dir(cache_dir: &std::path::Path) -> PathBuf {
     let dir = cache_dir.join("images");
     let _ = fs::create_dir_all(&dir);
