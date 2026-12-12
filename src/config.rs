@@ -861,7 +861,36 @@ impl Default for EditorColors {
 }
 /// Names of the official themes bundled into the binary via `include_str!`.
 /// Keep this in sync with the match arms in `ThemeFile::get_bundled_theme`.
-pub const BUNDLED_THEMES: &[&str] = &["ekphos-dawn", "dracula", "kanagawa", "gruvbox-dark-hard", "gruvbox-dark", "gruvbox-dark-soft", "gruvbox-light-hard", "gruvbox-light", "gruvbox-light-soft", "catppuccin-mocha", "catppuccin-macchiato", "catppuccin-frappe", "catppuccin-latte", "tokyo-night", "tokyo-night-storm", "tokyo-night-day", "nord", "one-dark", "rose-pine", "rose-pine-moon", "rose-pine-dawn", "everforest-dark", "everforest-light", "solarized-dark", "solarized-light", "monokai", "github-dark", "github-light"];
+pub const BUNDLED_THEMES: &[&str] = &[
+    "ekphos-dawn",
+    "dracula",
+    "kanagawa",
+    "gruvbox-dark-hard",
+    "gruvbox-dark",
+    "gruvbox-dark-soft",
+    "gruvbox-light-hard",
+    "gruvbox-light",
+    "gruvbox-light-soft",
+    "catppuccin-mocha",
+    "catppuccin-macchiato",
+    "catppuccin-frappe",
+    "catppuccin-latte",
+    "tokyo-night",
+    "tokyo-night-storm",
+    "tokyo-night-day",
+    "nord",
+    "one-dark",
+    "rose-pine",
+    "rose-pine-moon",
+    "rose-pine-dawn",
+    "everforest-dark",
+    "everforest-light",
+    "solarized-dark",
+    "solarized-light",
+    "monokai",
+    "github-dark",
+    "github-light",
+];
 /// A theme available for selection, with its origin.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ThemeEntry {
