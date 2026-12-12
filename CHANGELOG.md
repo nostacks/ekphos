@@ -4,6 +4,10 @@ Notable Ekphos changes are summarized here. The in-app “What’s new” dialog
 
 ## [Unreleased]
 
+### Summary
+
+- Added 15 official themes: Tokyo Night (night, Storm, day), Nord, One Dark, Rosé Pine (main, Moon, Dawn), Everforest (dark, light), Solarized (dark, light), Monokai, and GitHub (dark, light).
+
 ## [0.70.0] - 2026-12-12
 
 ### Summary

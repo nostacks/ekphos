@@ -1,0 +1,92 @@
+[base]
+background = "#e1e2e7"
+background_secondary = "#c4c8da"
+foreground = "#3760bf"
+muted = "#68709a"
+
+[accent]
+primary = "#2e7de9"
+secondary = "#9854f1"
+
+[semantic]
+error = "#c64343"
+warning = "#8c6c3e"
+success = "#587539"
+info = "#007197"
+
+[ui]
+border = "#a8aecb"
+border_focused = "#2e7de9"
+selection = "#b7c1e3"
+cursor = "#3760bf"
+
+[ui.statusbar]
+background = "#d0d5e3"
+foreground = "#3760bf"
+brand = "#2e7de9"
+mode = "#68709a"
+separator = "#a8aecb"
+
+[ui.dialog]
+background = "#e1e2e7"
+border = "#2e7de9"
+title = "#2e7de9"
+text = "#3760bf"
+
+[ui.sidebar]
+background = "#e1e2e7"
+item = "#3760bf"
+item_selected = "#b15c00"
+folder = "#2e7de9"
+folder_expanded = "#2e7de9"
+
+[ui.content]
+background = "#e1e2e7"
+text = "#3760bf"
+heading1 = "#2e7de9"
+heading2 = "#8c6c3e"
+heading3 = "#587539"
+heading4 = "#118c74"
+link = "#007197"
+link_invalid = "#c64343"
+code = "#587539"
+code_background = "#c4c8da"
+blockquote = "#68709a"
+list_marker = "#b15c00"
+tag = "#7847bd"
+tag_background = "#c4c8da"
+frontmatter = "#68709a"
+
+[ui.outline]
+background = "#e1e2e7"
+heading1 = "#2e7de9"
+heading2 = "#8c6c3e"
+heading3 = "#587539"
+heading4 = "#118c74"
+
+[ui.search]
+background = "#c4c8da"
+border = "#2e7de9"
+input = "#3760bf"
+match_highlight = "#8c6c3e"
+match_current = "#b15c00"
+match_count = "#68709a"
+
+[ui.editor]
+heading1 = "#2e7de9"
+heading2 = "#8c6c3e"
+heading3 = "#587539"
+heading4 = "#118c74"
+heading5 = "#9854f1"
+heading6 = "#7847bd"
+code = "#587539"
+link = "#007197"
+blockquote = "#68709a"
+list_marker = "#b15c00"
+bold = "#b15c00"
+italic = "#7847bd"
+
+[ui.flat]
+surface = "#e1e2e7"
+surface_raised = "#c4c8da"
+content_bg = "#d0d5e3"

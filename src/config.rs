@@ -861,7 +861,7 @@ impl Default for EditorColors {
 }
 /// Names of the official themes bundled into the binary via `include_str!`.
 /// Keep this in sync with the match arms in `ThemeFile::get_bundled_theme`.
-pub const BUNDLED_THEMES: &[&str] = &["ekphos-dawn", "dracula", "kanagawa", "gruvbox-dark-hard", "gruvbox-dark", "gruvbox-dark-soft", "gruvbox-light-hard", "gruvbox-light", "gruvbox-light-soft", "catppuccin-mocha", "catppuccin-macchiato", "catppuccin-frappe", "catppuccin-latte"];
+pub const BUNDLED_THEMES: &[&str] = &["ekphos-dawn", "dracula", "kanagawa", "gruvbox-dark-hard", "gruvbox-dark", "gruvbox-dark-soft", "gruvbox-light-hard", "gruvbox-light", "gruvbox-light-soft", "catppuccin-mocha", "catppuccin-macchiato", "catppuccin-frappe", "catppuccin-latte", "tokyo-night", "tokyo-night-storm", "tokyo-night-day", "nord", "one-dark", "rose-pine", "rose-pine-moon", "rose-pine-dawn", "everforest-dark", "everforest-light", "solarized-dark", "solarized-light", "monokai", "github-dark", "github-light"];
 /// A theme available for selection, with its origin.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ThemeEntry {
@@ -893,6 +893,21 @@ impl ThemeFile {
             "catppuccin-macchiato" => include_str!("../themes/catppuccin-macchiato.toml"),
             "catppuccin-frappe" => include_str!("../themes/catppuccin-frappe.toml"),
             "catppuccin-latte" => include_str!("../themes/catppuccin-latte.toml"),
+            "tokyo-night" => include_str!("../themes/tokyo-night.toml"),
+            "tokyo-night-storm" => include_str!("../themes/tokyo-night-storm.toml"),
+            "tokyo-night-day" => include_str!("../themes/tokyo-night-day.toml"),
+            "nord" => include_str!("../themes/nord.toml"),
+            "one-dark" => include_str!("../themes/one-dark.toml"),
+            "rose-pine" => include_str!("../themes/rose-pine.toml"),
+            "rose-pine-moon" => include_str!("../themes/rose-pine-moon.toml"),
+            "rose-pine-dawn" => include_str!("../themes/rose-pine-dawn.toml"),
+            "everforest-dark" => include_str!("../themes/everforest-dark.toml"),
+            "everforest-light" => include_str!("../themes/everforest-light.toml"),
+            "solarized-dark" => include_str!("../themes/solarized-dark.toml"),
+            "solarized-light" => include_str!("../themes/solarized-light.toml"),
+            "monokai" => include_str!("../themes/monokai.toml"),
+            "github-dark" => include_str!("../themes/github-dark.toml"),
+            "github-light" => include_str!("../themes/github-light.toml"),
             _ => return None,
         };
         Self::load_from_str(content)
