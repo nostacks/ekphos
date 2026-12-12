@@ -31,6 +31,16 @@ fn apply_text_dialog_key(input: &mut String, error: &mut Option<String>, key: cr
 
 /// Returns true if the app should quit.
 pub(super) fn handle_key_event(app: &mut App, key: crossterm::event::KeyEvent) -> io::Result<bool> {
+    if app.is_launch_scanning() {
+        let should_quit = key.code == KeyCode::Esc
+            || (key.modifiers.contains(KeyModifiers::CONTROL) && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('C')))
+            || matches!(app.state.keymap.resolve(key, |command| command == AppCommand::Quit), KeyResolution::Command(AppCommand::Quit));
+        if should_quit {
+            app.cancel_vault_scan();
+            return Ok(true);
+        }
+        return Ok(false);
+    }
     if app.state.keybinding_warning.is_some() {
         handle_keybinding_warning(app, key);
         return Ok(false);
@@ -935,5 +945,29 @@ mod tests {
         assert_eq!(apply_text_dialog_key(&mut input, &mut error, key(KeyCode::Char('x')), false), DialogCommand::Edited);
         assert_eq!(input, "oldx");
         assert_eq!(error.as_deref(), Some("unchanged"));
+    }
+
+    #[test]
+    fn launch_scan_only_allows_quitting_until_directory_loads() {
+        let (mut app, _vault) = task_view_app();
+        app.state.dialog = DialogState::None;
+        let _keep_open = app.set_test_vault_scan(crate::app::VaultScanKind::Launch, 50);
+
+        assert!(!handle_key_event(&mut app, key(KeyCode::Char('?'))).unwrap());
+        assert_eq!(app.state.dialog, DialogState::None);
+        assert!(!handle_key_event(&mut app, key(KeyCode::Char('e'))).unwrap());
+        assert_eq!(app.editor.mode, Mode::Normal);
+        assert!(app.is_scanning_vault());
+
+        assert!(handle_key_event(&mut app, key(KeyCode::Esc)).unwrap());
+        assert!(!app.is_scanning_vault());
+
+        let _keep_open = app.set_test_vault_scan(crate::app::VaultScanKind::Launch, 50);
+        assert!(handle_key_event(&mut app, key(KeyCode::Char('q'))).unwrap());
+        assert!(!app.is_scanning_vault());
+
+        let _keep_open = app.set_test_vault_scan(crate::app::VaultScanKind::Launch, 50);
+        assert!(handle_key_event(&mut app, crossterm::event::KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)).unwrap());
+        assert!(!app.is_scanning_vault());
     }
 }

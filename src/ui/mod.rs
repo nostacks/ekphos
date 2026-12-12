@@ -8,6 +8,7 @@ mod editor;
 mod file_picker;
 mod graph_view;
 mod image_placement;
+mod loading;
 mod outline;
 mod panel;
 mod search_dialog;
@@ -20,7 +21,7 @@ mod tree_guides;
 mod wiki_autocomplete;
 
 use ratatui::{
-    layout::{Constraint, Direction, Layout},
+    layout::{Constraint, Direction, Layout, Rect},
     style::Style,
     widgets::{Block, Widget},
     Frame,
@@ -52,6 +53,7 @@ pub use dialogs::{
     render_changelog_dialog, render_create_document_dialog, render_create_folder_dialog, render_create_note_in_folder_dialog, render_create_wiki_note_dialog, render_delete_confirm_dialog, render_delete_folder_confirm_dialog, render_directory_not_found_dialog, render_editor_mode_selector,
     render_empty_directory_dialog, render_help_dialog, render_keybinding_warning, render_onboarding_dialog, render_rename_folder_dialog, render_rename_note_dialog, render_unsaved_changes_dialog, render_welcome_dialog,
 };
+pub use loading::render_loading_screen;
 pub use outline::{render_outline, OutlineView};
 pub use sidebar::{render_sidebar, SidebarView};
 pub use status_bar::render_status_bar;
@@ -61,6 +63,13 @@ pub fn render(f: &mut Frame, app: &mut App) {
     if !app.state.config.transparent_bg {
         let bg = Block::default().style(Style::default().fg(app.state.theme.foreground).bg(app.state.theme.background));
         bg.render(f.area(), f.buffer_mut());
+    }
+    if let Some(status) = app.launch_scan_status() {
+        app.state.sidebar_area = Rect::default();
+        app.state.content_area = Rect::default();
+        app.state.outline_area = Rect::default();
+        render_loading_screen(f, app, status);
+        return;
     }
     let status_height = 1 + u16::from(app.state.config.style.is_flat());
     let vertical_chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Min(3), Constraint::Length(status_height)]).split(f.area());
@@ -1316,5 +1325,52 @@ mod tests {
         let chunks = Layout::default().direction(Direction::Horizontal).constraints(main_layout_constraints(false, false, false, 95, 95)).split(Rect::new(0, 0, 40, 20));
         assert!(chunks[1].width >= 20);
         assert_eq!(chunks.iter().map(|chunk| chunk.width).sum::<u16>(), 40);
+    }
+
+    #[test]
+    fn launch_scan_renders_centered_loading_screen_without_panels_or_status_bar() {
+        let mut fixture = GoldenApp::new();
+        let _keep_open = fixture.app.set_test_vault_scan(crate::app::VaultScanKind::Launch, 428);
+        let buffer = draw(&mut fixture, 100, 30);
+
+        assert_eq!(fixture.app.state.sidebar_area, Rect::default());
+        assert_eq!(fixture.app.state.content_area, Rect::default());
+        assert_eq!(fixture.app.state.outline_area, Rect::default());
+
+        let status_row = (0..30).find(|&y| row_text(&buffer, y).contains("Loading 428 notes...")).expect("centered loading status row");
+        assert!((12..=15).contains(&status_row), "loading status should be vertically centered, got row {status_row}");
+        let path_row = row_text(&buffer, status_row + 1);
+        assert!(path_row.contains("/fixture/vault"), "loading path should appear below status: {path_row:?}");
+        let cancel_row = row_text(&buffer, status_row + 3);
+        assert!(cancel_row.contains("Press Esc to cancel"), "cancel hint should appear below path: {cancel_row:?}");
+
+        let status_start = column_of(&buffer, status_row, "⠋").expect("spinner column");
+        assert!(status_start > 25 && status_start < 55, "loading status should be horizontally centered, got col {status_start}");
+
+        for y in 0..30 {
+            let line = row_text(&buffer, y);
+            assert!(!line.contains("ekphos"), "bottom status bar should not render during initial directory load (row {y}: {line:?})");
+            assert!(!line.contains("Outline"), "outline panel should not render during initial directory load (row {y}: {line:?})");
+            assert!(!line.contains("┌") && !line.contains("│"), "panel borders should not render during initial directory load (row {y}: {line:?})");
+        }
+
+        // Tiny terminals and zero-document state should render cleanly without panicking.
+        let _keep_empty = fixture.app.set_test_vault_scan(crate::app::VaultScanKind::Launch, 0);
+        let small = draw(&mut fixture, 24, 5);
+        assert!((0..5).any(|y| row_text(&small, y).contains("Loading directory...")));
+        let _ = draw(&mut fixture, 10, 1);
+    }
+
+    #[test]
+    fn refresh_scan_keeps_three_panels_and_status_bar_indicator() {
+        let mut fixture = GoldenApp::new();
+        let _keep_open = fixture.app.set_test_vault_scan(crate::app::VaultScanKind::Refresh, 12);
+        let buffer = draw(&mut fixture, 100, 30);
+
+        assert_ne!(fixture.app.state.sidebar_area, Rect::default());
+        assert_ne!(fixture.app.state.content_area, Rect::default());
+        assert_ne!(fixture.app.state.outline_area, Rect::default());
+        let bottom = row_text(&buffer, 29);
+        assert!(bottom.contains("scanning 12 notes"), "refresh scan should still show in status bar: {bottom:?}");
     }
 }

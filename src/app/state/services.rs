@@ -55,6 +55,8 @@ impl App {
             || self.state.toast.is_some();
         let poll_timeout = if highlight_work || base_work {
             std::time::Duration::from_millis(1)
+        } else if self.is_launch_scanning() {
+            std::time::Duration::from_millis(16)
         } else if self.editor.mouse_button_held {
             std::time::Duration::from_millis(33)
         } else if structured_work {

@@ -2,6 +2,9 @@ use super::*;
 
 pub(super) fn handle_mouse_event(app: &mut App, mouse: crossterm::event::MouseEvent) {
     app.state.keymap.reset_pending();
+    if app.is_launch_scanning() {
+        return;
+    }
     if app.state.dialog == DialogState::EditorModeSelector {
         return;
     }

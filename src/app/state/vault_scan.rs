@@ -41,8 +41,39 @@ impl App {
         Some(VaultScanStatus { spinner: SPINNER_FRAMES[(scan.spinner_frame % SPINNER_FRAMES.len() as u128) as usize], documents: scan.progress.documents() })
     }
 
+    pub fn launch_scan_status(&self) -> Option<VaultScanStatus> {
+        let scan = self.vault.scan.as_ref().filter(|scan| scan.kind == VaultScanKind::Launch)?;
+        Some(VaultScanStatus { spinner: SPINNER_FRAMES[(scan.spinner_frame % SPINNER_FRAMES.len() as u128) as usize], documents: scan.progress.documents() })
+    }
+
+    pub fn is_launch_scanning(&self) -> bool {
+        self.vault.scan.as_ref().is_some_and(|scan| scan.kind == VaultScanKind::Launch)
+    }
+
     pub fn is_scanning_vault(&self) -> bool {
         self.vault.scan.is_some()
+    }
+
+    pub fn cancel_vault_scan(&mut self) {
+        self.vault.scan = None;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_vault_scan(&mut self, kind: VaultScanKind, documents: usize) -> mpsc::Sender<ScanResult> {
+        let progress = Arc::new(crate::vault::ScanProgress::with_documents_for_test(documents));
+        let (sender, receiver) = mpsc::channel();
+        self.vault.scan = Some(VaultScan {
+            kind,
+            root: self.state.config.notes_path(),
+            progress,
+            receiver,
+            started: self.dependencies.clock.now(),
+            spinner_frame: 0,
+            focus_lost: false,
+            rescan: false,
+            launch_target: None,
+        });
+        sender
     }
 
     pub fn reload_files(&mut self) {

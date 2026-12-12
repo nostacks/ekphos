@@ -111,6 +111,11 @@ impl ScanProgress {
         self.documents.load(Ordering::Relaxed)
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_documents_for_test(documents: usize) -> Self {
+        Self { documents: AtomicUsize::new(documents), cancelled: AtomicBool::new(false) }
+    }
+
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Relaxed);
     }
@@ -404,6 +409,9 @@ fn is_hidden(path: &Path) -> bool {
     path.file_name().is_some_and(|name| name.to_string_lossy().starts_with('.'))
 }
 fn scan_entry(root: &Path, path: PathBuf, file_type: fs::FileType, progress: &ScanProgress) -> Option<CatalogEntry> {
+    if progress.is_cancelled() {
+        return None;
+    }
     if file_type.is_symlink() {
         None
     } else if file_type.is_dir() {

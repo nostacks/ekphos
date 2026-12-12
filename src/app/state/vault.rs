@@ -1043,8 +1043,8 @@ impl App {
         let _ = fs::write(notes_path.join("01-Getting Started.md"), GETTING_STARTED_CONTENT);
         let _ = fs::write(notes_path.join("02-Demo Note.md"), DEMO_NOTE_CONTENT);
         self.state.dialog = DialogState::None;
-        self.load_notes_from_dir();
         self.state.show_welcome = true;
+        self.start_vault_scan(VaultScanKind::Launch, None);
         self.state.needs_full_clear = true;
     }
 
