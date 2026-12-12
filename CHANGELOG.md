@@ -4,6 +4,14 @@ Notable Ekphos changes are summarized here. The in-app “What’s new” dialog
 
 ## [Unreleased]
 
+## [0.70.0] - 2026-12-12
+
+### Summary
+
+- Added password encryption for notes and folders using Argon2id and XChaCha20-Poly1305. Press `Ctrl+E` (or run `:encrypt` / `:decrypt`) to encrypt or decrypt a note or folder in place, `Ctrl+L` (or `:lock`) to lock unlocked notes, and `Ctrl+Shift+E` (or `:passwd`) to change passwords. Locked notes stay excluded from search, tasks, and graph until unlocked, and `auto_lock_minutes` can lock them automatically after inactivity. You can also encrypt or decrypt files from the CLI with `--encrypt` and `--decrypt`.
+- Added a centered loading screen with a running note count and `Esc` to cancel while opening a directory.
+- Refined `style = "flat"` spacing and contrast across panels, dialogs, the sidebar, and the status bar, including darker content surfaces on bundled themes.
+
 ## [0.60.50] - 2026-12-11
 
 ### Summary
@@ -94,7 +102,8 @@ Ekphos is now part of nostacks, a software lab founded by Ekphos’s creator. Ek
 
 - Improved terminal compatibility and packaging across supported platforms.
 
-[Unreleased]: https://github.com/nostacks/ekphos/compare/v0.60.50...HEAD
+[Unreleased]: https://github.com/nostacks/ekphos/compare/v0.70.0...HEAD
+[0.70.0]: https://github.com/nostacks/ekphos/releases/tag/v0.70.0
 [0.60.50]: https://github.com/nostacks/ekphos/releases/tag/v0.60.50
 [0.60.40]: https://github.com/nostacks/ekphos/releases/tag/v0.60.40
 [0.60.30]: https://github.com/nostacks/ekphos/releases/tag/v0.60.30
