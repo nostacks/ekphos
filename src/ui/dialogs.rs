@@ -231,7 +231,7 @@ pub fn render_welcome_dialog(f: &mut Frame, theme: &Theme, style: StyleMode) {
         Line::from(vec![Span::styled("?   ", Style::default().fg(theme.warning)), Span::styled("Help          ", Style::default().fg(dialog_theme.text))]),
         Line::from(vec![Span::styled("q   ", Style::default().fg(theme.warning)), Span::styled("Quit          ", Style::default().fg(dialog_theme.text))]),
         Line::from(""),
-        Line::from(Span::styled("Read the docs at docs.ekphos.xyz", Style::default().fg(dialog_theme.text))),
+        Line::from(Span::styled("Read the docs at ekphos.nostacks.xyz/docs", Style::default().fg(dialog_theme.text))),
         Line::from(""),
         flat_action_hints(theme, &[("Enter / Space", "continue")]),
     ]);

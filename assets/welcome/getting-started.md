@@ -104,7 +104,7 @@ note title, local date, and destination folder. Template file edits apply to the
 next note immediately; reload Ekphos config after changing the mappings. Journal
 notes keep their dedicated dated format.
 
-Press `?` for the app keybind reference, or visit [docs.ekphos.xyz](https://docs.ekphos.xyz) for comprehensive editing, theme, and configuration documentation.
+Press `?` for the app keybind reference, or visit [ekphos.nostacks.xyz/docs](https://ekphos.nostacks.xyz/docs) for comprehensive editing, theme, and configuration documentation.
 
 ## Interactive Demo
 
@@ -274,8 +274,8 @@ Use `---`, `***`, or `___` on their own line to draw a divider:
 
 ### Links
 
-- [Inline links](https://docs.ekphos.xyz) with `[text](url)`
-- Bare URLs like https://ekphos.xyz are auto-detected
+- [Inline links](https://ekphos.nostacks.xyz/docs) with `[text](url)`
+- Bare URLs like https://ekphos.notstacks.xyz are auto-detected
 - Press `Enter`, `o`, or click to open a link in your browser
 
 ### Images
@@ -288,6 +288,6 @@ Inline preview works in terminals with image support (iTerm2, Kitty, WezTerm, Gh
 
 ---
 
-Read the docs at [docs.ekphos.xyz](https://docs.ekphos.xyz) for full documentation, editing modes, themes, and configuration.
+Read the docs at [ekphos.nostacks.xyz/docs](https://ekphos.nostacks.xyz/docs) for full documentation, editing modes, themes, and configuration.
 
 Press `q` to quit. Happy note-taking!
