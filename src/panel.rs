@@ -42,7 +42,7 @@ impl PanelFrame<'_> {
                 if self.focused {
                     title_style = title_style.add_modifier(Modifier::BOLD);
                 }
-                let mut block = Block::default().title(Line::from(Span::styled(self.title.clone(), title_style))).padding(Padding::horizontal(1));
+                let mut block = Block::default().title(Line::from(Span::styled(self.title.clone(), title_style))).padding(Padding::new(1, 1, 1, 0));
                 if let Some(surface) = self.surface {
                     block = block.style(Style::default().bg(surface));
                 }

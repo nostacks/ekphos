@@ -165,6 +165,13 @@ impl StyleMode {
         matches!(self, Self::Flat)
     }
 
+    pub const fn top_inset(self) -> u16 {
+        match self {
+            Self::Outlined => 1,
+            Self::Flat => 3,
+        }
+    }
+
     pub const fn bottom_inset(self) -> u16 {
         match self {
             Self::Outlined => 1,
@@ -173,7 +180,7 @@ impl StyleMode {
     }
 
     pub const fn vertical_inset(self) -> u16 {
-        1 + self.bottom_inset()
+        self.top_inset() + self.bottom_inset()
     }
 }
 
@@ -1237,7 +1244,7 @@ mod tests {
         assert_eq!(StyleMode::Outlined.toggled(), StyleMode::Flat);
         assert_eq!(StyleMode::Flat.toggled(), StyleMode::Outlined);
         assert_eq!(StyleMode::Outlined.vertical_inset(), 2);
-        assert_eq!(StyleMode::Flat.vertical_inset(), 1);
+        assert_eq!(StyleMode::Flat.vertical_inset(), 3);
     }
     #[test]
     fn theme_without_flat_table_derives_surfaces() {
@@ -1279,10 +1286,15 @@ mod tests {
     }
     #[test]
     fn bundled_themes_keep_flat_surface_distinct_from_selection() {
+        let luma = |color: Color| match color {
+            Color::Rgb(r, g, b) => 299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b),
+            _ => panic!("expected RGB color"),
+        };
         for name in BUNDLED_THEMES {
             let theme = Theme::from_name_in(name, std::path::Path::new("/nonexistent-ekphos-themes"));
             assert_ne!(theme.flat.surface, theme.selection, "{name}");
             assert_ne!(theme.flat.surface, theme.flat.surface_raised, "{name}");
+            assert!(luma(theme.flat.content_bg) < luma(theme.flat.surface), "{name}: middle panel content_bg should be darker than side panel surface");
         }
     }
     #[test]

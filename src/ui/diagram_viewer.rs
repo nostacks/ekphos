@@ -2,16 +2,16 @@ use ratatui::{
     layout::{Rect, Size},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Clear, Padding, Paragraph, Wrap},
+    widgets::{Clear, Padding, Paragraph, Wrap},
     Frame,
 };
 use ratatui_image::{sliced::SlicedProtocol, Resize};
 
 use super::content::{diagram_background, diagram_needs_backdrop, diagram_palette, opaque_rgb};
 use super::image_placement::render_sliced_image;
-use super::panel::full_view_block;
+use super::panel::{dialog_block, full_view_block, prepare_modal_dialog};
 use crate::app::{App, DiagramViewerState};
-use crate::config::Theme;
+use crate::config::{StyleMode, Theme};
 use crate::diagram::{diagram_key, DiagramStyle};
 
 const HELP: &str = "NAVIGATE\n\n  + / - / scroll     zoom in and out\n  h j k l / arrows   pan\n  H J K L            pan faster\n  drag               pan with the mouse\n  double-click       zoom in at the pointer\n  g / G              jump to the top or bottom\n  f / 0              fit to the screen\n  1                  actual size (100%)\n\nDIAGRAM\n\n  t                  cycle the look: note theme, light, dark\n  [ / ]              previous or next diagram in this note\n  e                  edit the Mermaid source\n  y                  copy the Mermaid source\n\n  ?                  close this help\n  Esc / q            close the viewer";
@@ -83,7 +83,7 @@ fn render(frame: &mut Frame, app: &mut App, viewer: &mut DiagramViewerState) {
     }
     render_status(frame, viewer, Rect { y: inner.y + inner.height - status_rows, height: status_rows, ..inner }, &theme, message.is_none());
     if viewer.help_visible {
-        render_help(frame, area, &theme);
+        render_help(frame, area, &theme, app.state.config.style);
     }
 }
 
@@ -239,15 +239,16 @@ fn render_status(frame: &mut Frame, viewer: &DiagramViewerState, area: Rect, the
     frame.render_widget(Paragraph::new(hints), Rect { y: area.y + 1, height: 1, ..area });
 }
 
-fn render_help(frame: &mut Frame, area: Rect, theme: &Theme) {
+fn render_help(frame: &mut Frame, area: Rect, theme: &Theme, style: StyleMode) {
     let width = area.width.saturating_sub(2).min(HELP.lines().map(str::len).max().unwrap_or(0) as u16 + 6);
     let height = area.height.saturating_sub(2).min(HELP.lines().count() as u16 + 4);
     if width < 4 || height < 4 {
         return;
     }
     let popup = Rect::new(area.x + area.width.saturating_sub(width) / 2, area.y + area.height.saturating_sub(height) / 2, width, height);
-    frame.render_widget(Clear, popup);
-    let block = Block::default().title(" Diagram controls ").borders(Borders::ALL).border_type(BorderType::Rounded).border_style(Style::default().fg(theme.primary)).padding(Padding::uniform(1)).style(Style::default().bg(theme.dialog.background));
+    prepare_modal_dialog(frame, style, theme, popup, false);
+    let padding = if style.is_flat() { Padding::new(2, 2, 1, 2) } else { Padding::new(2, 2, 1, 1) };
+    let block = dialog_block(style, theme, Line::from(" Diagram controls "), None, theme.primary, Some(theme.dialog.background), true).padding(padding);
     frame.render_widget(Paragraph::new(HELP).block(block).wrap(Wrap { trim: false }).style(Style::default().fg(theme.dialog.text)), popup);
 }
 

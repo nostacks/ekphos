@@ -250,7 +250,7 @@ impl AppBuilder {
             images: ImageService::new(ImageWorkerService::new(get_image_cache_dir(&dependencies.cache_dir), Arc::clone(&dependencies.network_images)), Picker::from_query_stdio().ok()),
             memory_reclaim_pending: false,
             state: UiState {
-                focus: Focus::Sidebar,
+                focus: if sidebar_collapsed { Focus::Content } else { Focus::Sidebar },
                 show_welcome,
                 show_changelog,
                 theme,

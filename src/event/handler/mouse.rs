@@ -133,21 +133,30 @@ pub(super) fn handle_mouse_event(app: &mut App, mouse: crossterm::event::MouseEv
             MouseEventKind::Down(MouseButton::Left) => {
                 let in_sidebar_area = app.state.sidebar_area.width > 0 && mouse_x >= app.state.sidebar_area.x && mouse_x < app.state.sidebar_area.x + app.state.sidebar_area.width && mouse_y >= app.state.sidebar_area.y && mouse_y < app.state.sidebar_area.y + app.state.sidebar_area.height;
                 let in_outline_area = app.state.outline_area.width > 0 && mouse_x >= app.state.outline_area.x && mouse_x < app.state.outline_area.x + app.state.outline_area.width && mouse_y >= app.state.outline_area.y && mouse_y < app.state.outline_area.y + app.state.outline_area.height;
+                let top_inset = app.state.config.style.top_inset();
                 if in_sidebar_area {
-                    let inner_y = mouse_y.saturating_sub(app.state.sidebar_area.y + 1); // +1 for top border
-                    let clicked_index = inner_y as usize;
-                    if clicked_index < app.vault.sidebar_items.len() {
-                        app.vault.selected_sidebar_index = clicked_index;
+                    let list_top = app.state.sidebar_area.y.saturating_add(top_inset);
+                    if mouse_y < list_top {
                         app.state.focus = Focus::Sidebar;
-                        execute_app_command(app, AppCommand::Activate);
+                    } else {
+                        let clicked_index = (mouse_y - list_top) as usize;
+                        if clicked_index < app.vault.sidebar_items.len() {
+                            app.vault.selected_sidebar_index = clicked_index;
+                            app.state.focus = Focus::Sidebar;
+                            execute_app_command(app, AppCommand::Activate);
+                        }
                     }
                 } else if in_outline_area {
-                    let inner_y = mouse_y.saturating_sub(app.state.outline_area.y + 1); // +1 for top border
-                    let clicked_index = inner_y as usize;
-                    if clicked_index < app.document.outline.len() {
-                        app.document.outline_state.select(Some(clicked_index));
+                    let list_top = app.state.outline_area.y.saturating_add(top_inset);
+                    if mouse_y < list_top {
                         app.state.focus = Focus::Outline;
-                        execute_app_command(app, AppCommand::Activate);
+                    } else {
+                        let clicked_index = (mouse_y - list_top) as usize;
+                        if clicked_index < app.document.outline.len() {
+                            app.document.outline_state.select(Some(clicked_index));
+                            app.state.focus = Focus::Outline;
+                            execute_app_command(app, AppCommand::Activate);
+                        }
                     }
                 } else if in_content_area {
                     let clicked_inline_image = app.state.inline_image_rects.iter().find(|image| mouse_x >= image.rect.x && mouse_x < image.rect.x + image.rect.width && mouse_y >= image.rect.y && mouse_y < image.rect.y + image.rect.height).cloned();

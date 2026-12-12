@@ -29,9 +29,9 @@ use ratatui::{
 use crate::app::{App, ContextMenuState, DialogState, Mode, SearchPickerState, WikiAutocompleteState};
 use crate::config::Config;
 fn main_layout_constraints(zen_mode: bool, sidebar_collapsed: bool, outline_collapsed: bool, sidebar_width_percent: u16, outline_width_percent: u16) -> [Constraint; 3] {
-    let sidebar_constraint = if zen_mode {
+    let sidebar_constraint = if zen_mode || sidebar_collapsed {
         Constraint::Length(0)
-    } else if sidebar_collapsed || sidebar_width_percent < Config::MINIMIZED_PANEL_WIDTH_PERCENT {
+    } else if sidebar_width_percent < Config::MINIMIZED_PANEL_WIDTH_PERCENT {
         Constraint::Length(5)
     } else {
         Constraint::Percentage(sidebar_width_percent)
@@ -62,8 +62,8 @@ pub fn render(f: &mut Frame, app: &mut App) {
         let bg = Block::default().style(Style::default().fg(app.state.theme.foreground).bg(app.state.theme.background));
         bg.render(f.area(), f.buffer_mut());
     }
-    let status_gap = u16::from(app.state.config.style.is_flat());
-    let vertical_chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Min(3), Constraint::Length(status_gap), Constraint::Length(1)]).split(f.area());
+    let status_height = 1 + u16::from(app.state.config.style.is_flat());
+    let vertical_chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Min(3), Constraint::Length(status_height)]).split(f.area());
     let main_constraints = main_layout_constraints(app.state.zen_mode, app.state.sidebar_collapsed, app.state.outline_collapsed, app.state.config.effective_sidebar_width_percent(), app.state.config.effective_outline_width_percent());
     let chunks = Layout::default().direction(Direction::Horizontal).constraints(main_constraints).split(vertical_chunks[0]);
     let sidebar_area = render_sidebar(f, SidebarView { theme: &app.state.theme, config: &app.state.config, vault: &app.vault, search: &app.search, focus: app.state.focus, mode: app.editor.mode, minimized: app.is_sidebar_minimized() }, chunks[0]);
@@ -85,7 +85,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
     app.state.sidebar_area = sidebar_area;
     app.state.outline_area = outline.area;
     app.document.outline_state = outline.state;
-    render_status_bar(f, app, vertical_chunks[2]);
+    render_status_bar(f, app, vertical_chunks[1]);
     match app.state.dialog {
         DialogState::Onboarding => render_onboarding_dialog(f, app),
         DialogState::CreateDocument(kind) => render_create_document_dialog(f, app, kind),
@@ -134,7 +134,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
         DialogState::DiagramViewer => diagram_viewer::render_diagram_viewer(f, app),
         DialogState::None => {
             if app.state.show_welcome {
-                render_welcome_dialog(f, &app.state.theme);
+                render_welcome_dialog(f, &app.state.theme, app.state.config.style);
             } else if app.state.show_changelog {
                 let action = render_changelog_dialog(f, app);
                 app.state.changelog_scroll = action.scroll;
@@ -153,7 +153,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
     }
     if !matches!(app.search.search_picker, SearchPickerState::Closed) {
         app.ensure_search_hydrated();
-        if let Some(action) = file_picker::render_search_picker(f, file_picker::SearchPickerView { theme: &app.state.theme, keymap: &app.state.keymap, picker: &app.search.search_picker }) {
+        if let Some(action) = file_picker::render_search_picker(f, file_picker::SearchPickerView { theme: &app.state.theme, style: app.state.config.style, keymap: &app.state.keymap, picker: &app.search.search_picker }) {
             app.search.search_picker_area = action.area;
             app.search.search_picker_results_area = action.results_area;
         }
@@ -560,14 +560,14 @@ mod tests {
     #[test]
     fn golden_main_view_flat_100x30() {
         let mut fixture = flat_fixture();
-        assert_eq!(fixture.hash(100, 30), 12_075_759_268_309_190_175);
+        assert_eq!(fixture.hash(100, 30), 8_547_536_567_172_369_809);
     }
 
     #[test]
     fn golden_edit_view_flat_80x24() {
         let mut fixture = flat_fixture();
         fixture.app.enter_edit_mode();
-        assert_eq!(fixture.hash(80, 24), 14_970_783_612_693_574_735);
+        assert_eq!(fixture.hash(80, 24), 167_122_024_293_593_227);
     }
 
     #[test]
@@ -578,16 +578,163 @@ mod tests {
         let content = fixture.app.state.content_area;
         let row0: String = (0..100).map(|x| buffer[(x, 0)].symbol().to_string()).collect();
         assert!(!row0.contains('┌') && !row0.contains('─'), "{row0}");
-        assert_eq!(buffer[(sidebar.x, sidebar.y)].symbol(), "▌");
-        assert_eq!(buffer[(sidebar.x, sidebar.y + sidebar.height - 1)].symbol(), "▌");
-        assert_ne!(buffer[(content.x.saturating_sub(1), content.y)].symbol(), "▌");
-        assert_eq!(content.y, sidebar.y + 1);
+        assert_eq!(buffer[(sidebar.x, sidebar.y)].symbol(), "▀");
+        assert_eq!(buffer[(sidebar.right() - 1, sidebar.y)].symbol(), "▀");
+        assert_ne!(buffer[(content.x, sidebar.y)].symbol(), "▀");
+        assert_eq!(content.y, sidebar.y + 3);
+        let gap_row: String = (sidebar.x..sidebar.right()).map(|x| buffer[(x, sidebar.y + 2)].symbol().to_string()).collect();
+        assert!(gap_row.trim().is_empty(), "expected 1-row gap below panel title: {gap_row:?}");
         fixture.app.enter_edit_mode();
         let buffer = draw(&mut fixture, 100, 30);
         let editor = fixture.app.editor.editor_area;
-        assert_eq!(buffer[(editor.x, editor.y)].symbol(), "▌");
-        assert_eq!(buffer[(editor.x, editor.bottom() - 1)].symbol(), "▌");
-        assert_ne!(buffer[(sidebar.x, sidebar.y)].symbol(), "▌");
+        assert_eq!(buffer[(editor.x, editor.y)].symbol(), "▀");
+        assert_eq!(buffer[(editor.right() - 1, editor.y)].symbol(), "▀");
+        assert_ne!(buffer[(sidebar.x, sidebar.y)].symbol(), "▀");
+    }
+
+    #[test]
+    fn flat_sidebar_search_sits_below_top_indicator_with_label_and_spacing() {
+        let mut fixture = flat_fixture();
+        fixture.app.search.search_active = true;
+        fixture.app.search.search_query = "fix".to_string();
+        let buffer = draw(&mut fixture, 100, 30);
+
+        let sidebar_width = 20;
+        let row = |y: u16| (0..sidebar_width).map(|x| buffer[(x, y)].symbol().to_string()).collect::<String>();
+        assert_eq!(buffer[(0, 0)].symbol(), "▀", "top indicator stays at row 0");
+        assert_eq!(buffer[(sidebar_width - 1, 0)].symbol(), "▀");
+        assert!(row(1).contains("Search"), "row 1 should show Search label: {}", row(1));
+        assert!(row(2).trim().is_empty(), "row 2 should be blank gap: {}", row(2));
+        let input_bg = super::panel::flat_input_surface(&fixture.app.state.theme);
+        assert!(row(3).trim().is_empty(), "row 3 should be top padding inside input: {}", row(3));
+        assert!(row(4).contains("/fix_"), "row 4 should show padded search input: {}", row(4));
+        assert!(row(5).trim().is_empty(), "row 5 should be bottom padding inside input: {}", row(5));
+        for y in 3..=5 {
+            assert_eq!(buffer[(0, y)].bg, fixture.app.state.theme.flat.surface, "1-cell left margin around input at y={y}");
+            assert_eq!(buffer[(1, y)].bg, input_bg, "input uses flat input surface at y={y}");
+            assert_eq!(buffer[(sidebar_width - 1, y)].bg, fixture.app.state.theme.flat.surface, "1-cell right margin around input at y={y}");
+        }
+        assert!(row(6).trim().is_empty(), "row 6 should be blank gap below input: {}", row(6));
+        assert!(row(7).contains("Found"), "row 7 should show Found heading: {}", row(7));
+        assert!(row(8).trim().is_empty(), "row 8 should be blank gap above list: {}", row(8));
+    }
+
+    #[test]
+    fn flat_status_bar_top_padding_matches_bar_background() {
+        let mut fixture = flat_fixture();
+        let status_bg = Color::Rgb(24, 24, 37);
+        fixture.app.state.theme.statusbar.background = status_bg;
+        assert_ne!(status_bg, fixture.app.state.theme.background);
+
+        let buffer = draw(&mut fixture, 100, 30);
+        assert!(row_text(&buffer, 28).trim().is_empty());
+        assert!(row_text(&buffer, 29).contains("ekphos"));
+        for x in 0..100 {
+            assert_eq!(buffer[(x, 28)].bg, status_bg, "padding cell at x={x}");
+            assert_eq!(buffer[(x, 29)].bg, status_bg, "status cell at x={x}");
+        }
+
+        fixture.app.state.config.transparent_bg = true;
+        let buffer = draw(&mut fixture, 100, 30);
+        for x in 0..100 {
+            assert_eq!(buffer[(x, 28)].bg, Color::Reset, "transparent padding cell at x={x}");
+            assert_eq!(buffer[(x, 29)].bg, Color::Reset, "transparent status cell at x={x}");
+        }
+    }
+
+    #[test]
+    fn flat_modal_dialogs_drop_borders_and_dim_the_backdrop() {
+        for theme_name in ["catppuccin-mocha", "catppuccin-latte"] {
+            let mut fixture = flat_fixture();
+            fixture.app.state.theme = crate::config::Theme::from_name(theme_name);
+            let before = draw(&mut fixture, 100, 30);
+
+            fixture.app.state.dialog = DialogState::DeleteConfirm;
+            let after = draw(&mut fixture, 100, 30);
+
+            let dialog_area = Rect::new(25, 10, 50, 9);
+            let top_row: String = (dialog_area.x..dialog_area.right()).map(|x| after[(x, dialog_area.y)].symbol().to_string()).collect();
+            assert!(!top_row.contains('┌') && !top_row.contains('─') && !top_row.contains('┐'), "{theme_name}: {top_row}");
+            assert!(top_row.contains("Confirm Delete"), "{theme_name}: {top_row}");
+
+            let expected_surface = super::panel::flat_dialog_surface(&fixture.app.state.theme);
+            let card_area = super::panel::flat_dialog_card_area(Rect::new(0, 0, 100, 30), dialog_area, false);
+            assert_eq!(card_area, Rect::new(23, 9, 54, 10), "{theme_name}");
+            // 1 blank row above the title and 2 blank cols on each side, all painted with the card surface.
+            let pad_top: String = (card_area.x..card_area.right()).map(|x| after[(x, card_area.y)].symbol().to_string()).collect();
+            assert!(pad_top.trim().is_empty(), "{theme_name}: expected blank top pad row, got {pad_top:?}");
+            assert_eq!(after[(card_area.x, card_area.y)].bg, expected_surface, "{theme_name}");
+            assert_eq!(after[(card_area.x, dialog_area.y)].bg, expected_surface, "{theme_name}");
+            assert_eq!(after[(card_area.right() - 1, card_area.bottom() - 1)].bg, expected_surface, "{theme_name}");
+            assert_ne!(after[(card_area.x - 1, card_area.y)].bg, expected_surface, "{theme_name}");
+
+            let (Color::Rgb(br, bg, bb), Color::Rgb(ar, ag, ab)) = (before[(2, 2)].bg, after[(2, 2)].bg) else {
+                panic!("{theme_name}: expected RGB backdrop colors");
+            };
+            assert!(ar < br && ag < bg && ab < bb, "{theme_name}: backdrop did not dim: ({br},{bg},{bb}) -> ({ar},{ag},{ab})");
+            assert_ne!(after[(2, 2)].bg, expected_surface, "{theme_name}");
+        }
+
+        let mut fixture = flat_fixture();
+        fixture.app.state.config.transparent_bg = true;
+        fixture.app.state.dialog = DialogState::DeleteConfirm;
+        let buffer = draw(&mut fixture, 100, 30);
+        let content_x = fixture.app.state.content_area.x + 2;
+        let content_y = fixture.app.state.content_area.bottom() - 2;
+        assert_eq!(buffer[(content_x, content_y)].bg, Color::Reset);
+        assert!(buffer[(content_x, content_y)].modifier.contains(ratatui::style::Modifier::DIM));
+    }
+
+    #[test]
+    fn flat_theme_picker_and_toast_drop_borders() {
+        let mut fixture = flat_fixture();
+        let before = draw(&mut fixture, 100, 30);
+
+        fixture.app.show_toast("Saved", crate::app::ToastKind::Info);
+        let with_toast = draw(&mut fixture, 100, 30);
+        assert_eq!(with_toast[(2, 2)].bg, before[(2, 2)].bg, "toast must not dim backdrop");
+        let toast_region: String = (25..29).map(|y| (80..100).map(|x| with_toast[(x, y)].symbol().to_string()).collect::<String>()).collect();
+        assert!(!toast_region.contains('┌') && !toast_region.contains('┐') && !toast_region.contains('└') && !toast_region.contains('┘'), "flat toast should be borderless: {toast_region}");
+        assert!(toast_region.contains("Saved"), "{toast_region}");
+        assert!(toast_region.contains('▌'), "flat toast should show left accent bar: {toast_region}");
+
+        fixture.app.state.toast = None;
+        fixture.app.open_theme_selector();
+        let picker_buf = draw(&mut fixture, 100, 30);
+        let picker_rows: Vec<String> = (0..30).map(|y| row_text(&picker_buf, y)).collect();
+        let picker_region: String = (4..26).map(|y| (18..82).map(|x| picker_buf[(x, y)].symbol().to_string()).collect::<String>()).collect();
+        assert!(!picker_region.contains('┌') && !picker_region.contains('┐') && !picker_region.contains('└') && !picker_region.contains('┘'), "flat theme picker should be borderless");
+        assert!(!picker_region.contains('─'), "flat theme picker should group with whitespace instead of a solid rule");
+        assert_ne!(picker_buf[(2, 2)].bg, before[(2, 2)].bg, "flat theme picker should dim backdrop");
+
+        let title_row = picker_rows.iter().position(|row| row.contains("Themes") && row.contains("esc")).expect("Themes header row with esc");
+        let appearance_row = picker_rows.iter().position(|row| row.contains("Appearance")).expect("Appearance section row");
+        let style_row = picker_rows.iter().position(|row| row.contains("Style")).expect("Style row");
+        let syntax_row = picker_rows.iter().position(|row| row.contains("Syntax")).expect("Syntax row");
+        let footer_row = picker_rows.iter().position(|row| row.contains("s syntax")).expect("footer row");
+        let col_of = |row: &str, needle: &str| row.find(needle).map(|byte| row[..byte].chars().count());
+        let title_col = col_of(&picker_rows[title_row], "Themes").unwrap();
+        assert_eq!(col_of(&picker_rows[appearance_row], "Appearance"), Some(title_col), "Appearance aligns with Themes");
+        assert_eq!(col_of(&picker_rows[style_row], "Style"), Some(title_col), "Style aligns with Themes");
+        assert_eq!(col_of(&picker_rows[syntax_row], "Syntax"), Some(title_col), "Syntax aligns with Themes");
+        assert_eq!(col_of(&picker_rows[footer_row], "↑↓ theme"), Some(title_col), "footer aligns with Themes");
+
+        // Selected theme row sits on the exact same vertical rail with a full-width primary bar and no ▶ arrow.
+        let selected_name = &fixture.app.state.theme_picker.as_ref().unwrap().themes[0].name;
+        let selected_row = picker_rows.iter().position(|row| row.contains(selected_name.as_str())).expect("selected theme row");
+        assert_eq!(col_of(&picker_rows[selected_row], selected_name.as_str()), Some(title_col), "selected theme aligns with Themes");
+        assert!(!picker_rows[selected_row].contains('▶'), "flat selection uses a bar without an arrow");
+        assert_eq!(picker_buf[((title_col - 2) as u16, selected_row as u16)].bg, fixture.app.state.theme.primary);
+        assert_eq!(picker_buf[(title_col as u16, selected_row as u16)].fg, fixture.app.state.theme.background);
+
+        // 1 blank padded row above the title and below the footer painted with the dialog surface.
+        let surface = super::panel::flat_dialog_surface(&fixture.app.state.theme);
+        assert_eq!(picker_buf[(title_col as u16, (title_row - 1) as u16)].bg, surface);
+        assert_eq!(picker_buf[(title_col as u16, (footer_row + 1) as u16)].bg, surface);
+        assert_eq!(picker_buf[((title_col - 3) as u16, selected_row as u16)].bg, surface, "1-cell outer gutter around selection bar");
+        // Syntax value has no solid accent background block colliding with the Style row.
+        let syntax_val_col = col_of(&picker_rows[syntax_row], "Auto").unwrap_or(title_col + 8);
+        assert_eq!(picker_buf[(syntax_val_col as u16, syntax_row as u16)].bg, surface);
     }
 
     fn task_view_fixture(content: &str) -> GoldenApp {
@@ -1063,7 +1210,7 @@ mod tests {
     fn golden_onboarding_dialog_100x30() {
         let mut fixture = GoldenApp::new();
         fixture.app.state.dialog = DialogState::Onboarding;
-        assert_eq!(fixture.hash(100, 30), 15_206_197_791_059_273_452);
+        assert_eq!(fixture.hash(100, 30), 2_654_832_155_799_629_181);
     }
 
     #[test]
@@ -1071,7 +1218,7 @@ mod tests {
         let mut fixture = GoldenApp::new();
         fixture.app.state.dialog = DialogState::CreateDocument(crate::vault::VaultFileKind::Markdown);
         fixture.app.state.input_buffer = "deterministic-note".to_string();
-        assert_eq!(fixture.hash(72, 22), 11_351_473_427_562_593_044);
+        assert_eq!(fixture.hash(72, 22), 18_444_595_122_266_644_809);
     }
 
     #[test]
@@ -1122,7 +1269,27 @@ mod tests {
 
     #[test]
     fn collapsed_panels_override_configured_widths() {
-        assert_eq!(main_layout_constraints(false, true, true, 35, 45), [Constraint::Length(5), Constraint::Min(20), Constraint::Length(5),]);
+        assert_eq!(main_layout_constraints(false, true, true, 35, 45), [Constraint::Length(0), Constraint::Min(20), Constraint::Length(5),]);
+    }
+
+    #[test]
+    fn toggling_sidebar_hides_it_completely_and_minimized_sidebar_centers_count() {
+        let mut fixture = flat_fixture();
+        fixture.app.toggle_sidebar_collapsed();
+        assert!(fixture.app.state.sidebar_collapsed);
+        assert_eq!(fixture.app.state.focus, crate::app::Focus::Content);
+        let buffer = draw(&mut fixture, 100, 30);
+        assert_eq!(fixture.app.state.sidebar_area, Rect::default());
+        assert_eq!(fixture.app.state.content_area.x, 1);
+        assert!(!row_text(&buffer, 1).contains("Notes"));
+
+        // Minimized via narrow width (< 10%) centers the icon and count cleanly.
+        fixture.app.toggle_sidebar_collapsed();
+        fixture.app.state.config.sidebar_width_percent = 5;
+        let buffer = draw(&mut fixture, 100, 30);
+        let icon_y = (0..28).find(|&y| (0..5).any(|x| buffer[(x, y)].symbol() == "≡")).expect("minimized icon");
+        assert_eq!(buffer[(2, icon_y)].symbol(), "≡", "icon should be centered in 5-col strip");
+        assert_eq!(buffer[(2, icon_y + 1)].symbol(), "1", "count should be centered in 5-col strip");
     }
 
     #[test]

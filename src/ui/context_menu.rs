@@ -2,10 +2,11 @@ use ratatui::{
     layout::Rect,
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, Paragraph},
+    widgets::{Clear, Paragraph},
     Frame,
 };
 
+use super::panel::popup_block;
 use crate::app::{App, ContextMenuItem, ContextMenuState};
 
 const MENU_WIDTH: u16 = 14;
@@ -28,7 +29,8 @@ pub fn render_context_menu(f: &mut Frame, app: &App) {
                 Line::from(Span::styled(format!(" {} ", label), style))
             })
             .collect();
-        let menu = Paragraph::new(lines).block(Block::default().borders(Borders::ALL).border_style(Style::default().fg(app.state.theme.border)).style(Style::default().bg(app.state.theme.background_secondary)));
+        let block = popup_block(app.state.config.style, &app.state.theme, None, None, app.state.theme.border, app.state.theme.background_secondary, false);
+        let menu = Paragraph::new(lines).block(block);
         f.render_widget(menu, menu_area);
     }
 }

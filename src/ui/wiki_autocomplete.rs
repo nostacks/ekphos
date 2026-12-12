@@ -2,10 +2,11 @@ use ratatui::{
     layout::Rect,
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, Paragraph},
+    widgets::{Clear, Paragraph},
     Frame,
 };
 
+use super::panel::popup_block;
 use crate::app::{App, WikiAutocompleteMode, WikiAutocompleteState};
 
 const POPUP_WIDTH: u16 = 45;
@@ -144,7 +145,8 @@ pub fn render_wiki_autocomplete(f: &mut Frame, app: &App) {
             _ if !suggestions.is_empty() => format!(" {}/{} ", selected_index + 1, suggestions.len()),
             _ => " No matches ".to_string(),
         };
-        let popup = Paragraph::new(lines).block(Block::default().title(title).title_bottom(Line::from(hint).right_aligned()).borders(Borders::ALL).border_style(Style::default().fg(theme.info)).style(Style::default().bg(theme.background_secondary)));
+        let block = popup_block(app.state.config.style, theme, Some(Line::from(title)), Some(Line::from(hint).right_aligned()), theme.info, theme.background_secondary, false);
+        let popup = Paragraph::new(lines).block(block);
         f.render_widget(popup, popup_area);
     }
 }

@@ -116,14 +116,14 @@ impl App {
                 }
             }
             Focus::Content => {
-                if backwards {
+                if backwards && !self.state.sidebar_collapsed {
                     Focus::Sidebar
                 } else {
                     Focus::Outline
                 }
             }
             Focus::Outline => {
-                if backwards {
+                if backwards || self.state.sidebar_collapsed {
                     Focus::Content
                 } else {
                     Focus::Sidebar
@@ -134,6 +134,9 @@ impl App {
 
     pub fn toggle_sidebar_collapsed(&mut self) {
         self.state.sidebar_collapsed = !self.state.sidebar_collapsed;
+        if self.state.sidebar_collapsed && self.state.focus == Focus::Sidebar {
+            self.state.focus = Focus::Content;
+        }
     }
 
     pub fn toggle_outline_collapsed(&mut self) {

@@ -1,13 +1,14 @@
 use ratatui::{
     layout::Rect,
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, Paragraph},
+    widgets::Paragraph,
     Frame,
 };
 
+use super::panel::{dialog_block, dialog_list_rail_area, dialog_surface, prepare_modal_dialog};
 use crate::app::{SearchPickerMode, SearchPickerState};
-use crate::config::Theme;
+use crate::config::{StyleMode, Theme};
 use crate::keybindings::{AppCommand, Keymap};
 
 const POPUP_MAX_WIDTH: u16 = 80;
@@ -19,6 +20,7 @@ const POPUP_MIN_CONTENT_HEIGHT_WITH_PREVIEW: usize = 17;
 
 pub struct SearchPickerView<'a> {
     pub theme: &'a Theme,
+    pub style: StyleMode,
     pub keymap: &'a Keymap,
     pub picker: &'a SearchPickerState,
 }
@@ -50,49 +52,56 @@ pub fn render_search_picker(f: &mut Frame, view: SearchPickerView<'_>) -> Option
     let popup_x = (area.width.saturating_sub(popup_width)) / 2;
     let popup_y = (area.height.saturating_sub(popup_height)) / 2;
     let popup_area = Rect::new(popup_x, popup_y, popup_width, popup_height);
-    f.render_widget(Clear, popup_area);
-    let popup_block = Block::default()
-        .title(format!(" Search ({}) ", view.keymap.binding_label(AppCommand::OpenQuickSearch)))
-        .title_bottom(
-            Line::from(if results_len == 0 {
-                if *search_in_progress {
-                    " ... ".to_string()
-                } else {
-                    " No matches ".to_string()
-                }
-            } else {
-                format!(" {}/{} ", selected_index + 1, results_len)
-            })
-            .right_aligned(),
-        )
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(theme.info))
-        .style(Style::default().bg(theme.background_secondary));
+    let card_area = prepare_modal_dialog(f, view.style, theme, popup_area, true);
+    let surface = dialog_surface(view.style, theme, theme.background_secondary);
+    let count_text = if results_len == 0 {
+        if *search_in_progress {
+            " ... ".to_string()
+        } else {
+            " No matches ".to_string()
+        }
+    } else {
+        format!(" {}/{} ", selected_index + 1, results_len)
+    };
+    let bottom_title = Line::from(Span::styled(count_text, Style::default().fg(theme.muted))).right_aligned();
+    let popup_block = dialog_block(
+        view.style,
+        theme,
+        Line::from(format!(" Search ({}) ", view.keymap.binding_label(AppCommand::OpenQuickSearch))),
+        Some(bottom_title),
+        theme.info,
+        Some(theme.background_secondary),
+        false,
+    );
+    let inner_area = popup_block.inner(popup_area);
     f.render_widget(popup_block, popup_area);
-    let inner_area = Rect::new(popup_area.x + 1, popup_area.y + 1, popup_area.width.saturating_sub(2), popup_area.height.saturating_sub(2));
-    let mut header_lines: Vec<Line> = Vec::new();
-    header_lines.push(Line::from(""));
-    let files_style = if *mode == SearchPickerMode::Files { Style::default().fg(theme.primary).add_modifier(Modifier::BOLD) } else { Style::default().fg(theme.muted) };
-    let content_style = if *mode == SearchPickerMode::Content { Style::default().fg(theme.primary).add_modifier(Modifier::BOLD) } else { Style::default().fg(theme.muted) };
-    header_lines.push(Line::from(vec![Span::raw(" "), Span::styled("← ", Style::default().fg(theme.muted)), Span::styled("Files", files_style), Span::styled(" | ", Style::default().fg(theme.muted)), Span::styled("Content", content_style), Span::styled(" →", Style::default().fg(theme.muted))]));
-    header_lines.push(Line::from(""));
-    let placeholder = if *mode == SearchPickerMode::Files { "Search notes..." } else { "Search content..." };
-    let input_line =
-        if query.is_empty() { Line::from(vec![Span::raw(" "), Span::styled(placeholder, Style::default().fg(theme.muted))]) } else { Line::from(vec![Span::raw(" "), Span::styled(query.clone(), Style::default().fg(theme.foreground)), Span::styled("█", Style::default().fg(theme.primary))]) };
-    header_lines.push(input_line);
-    header_lines.push(Line::from(Span::styled("─".repeat(inner_area.width as usize), Style::default().fg(theme.muted))));
+    let placeholder = if *mode == SearchPickerMode::Files { "Search notes…" } else { "Search content…" };
+    let input_line = if query.is_empty() {
+        Line::from(Span::styled(placeholder, Style::default().fg(theme.muted)))
+    } else {
+        Line::from(vec![Span::styled(query.clone(), Style::default().fg(theme.foreground)), Span::styled("█", Style::default().fg(theme.primary))])
+    };
+    let active_tab = Style::default().fg(theme.dialog.title).add_modifier(Modifier::BOLD);
+    let inactive_tab = Style::default().fg(theme.muted);
+    let files_style = if *mode == SearchPickerMode::Files { active_tab } else { inactive_tab };
+    let content_style = if *mode == SearchPickerMode::Content { active_tab } else { inactive_tab };
+    let header_lines = vec![
+        Line::from(""),
+        input_line,
+        Line::from(""),
+        Line::from(vec![Span::styled("Files", files_style), Span::raw("   "), Span::styled("Content", content_style)]),
+    ];
     let header_height = header_lines.len() as u16;
     let header_area = Rect::new(inner_area.x, inner_area.y, inner_area.width, header_height);
-    let header = Paragraph::new(header_lines).style(Style::default().bg(theme.background_secondary));
+    let header = Paragraph::new(header_lines).style(Style::default().bg(surface));
     f.render_widget(header, header_area);
     let results_area = Rect::new(inner_area.x, inner_area.y + header_height, inner_area.width, inner_area.height.saturating_sub(header_height));
     if has_preview {
-        let list_area = Rect::new(results_area.x, results_area.y, list_width.saturating_sub(1), results_area.height);
-        let preview_area = Rect::new(results_area.x + list_width, results_area.y, results_area.width.saturating_sub(list_width), results_area.height);
-        let sep_area = Rect::new(results_area.x + list_width.saturating_sub(1), results_area.y, 1, results_area.height);
-        let sep_lines: Vec<Line> = (0..sep_area.height).map(|_| Line::from(Span::styled("│", Style::default().fg(theme.muted)))).collect();
-        let sep = Paragraph::new(sep_lines).style(Style::default().bg(theme.background_secondary));
-        f.render_widget(sep, sep_area);
+        let (rail, list_pad_x) = dialog_list_rail_area(view.style, card_area, popup_area, inner_area, results_area.y, results_area.height);
+        let list_w = list_width.saturating_sub(2).saturating_add(list_pad_x as u16).min(rail.width);
+        let list_area = Rect::new(rail.x, rail.y, list_w, rail.height);
+        let preview_x = inner_area.x.saturating_add(list_width).min(inner_area.right());
+        let preview_area = Rect::new(preview_x, results_area.y, inner_area.right().saturating_sub(preview_x), results_area.height);
         let mut list_lines: Vec<Line> = Vec::new();
         if content_results.is_empty() {
             let empty_message = if *search_in_progress {
@@ -102,41 +111,46 @@ pub fn render_search_picker(f: &mut Frame, view: SearchPickerView<'_>) -> Option
             } else {
                 "No matching content"
             };
-            list_lines.push(Line::from(vec![Span::raw(" "), Span::styled(empty_message, Style::default().fg(theme.muted))]));
+            list_lines.push(Line::from(vec![Span::raw(" ".repeat(list_pad_x)), Span::styled(empty_message, Style::default().fg(theme.muted))]));
         } else {
-            render_content_results_compact(&mut list_lines, hydrated_content_results, *selected_index, *scroll_offset, list_area.width, theme, query);
+            render_content_results_compact(&mut list_lines, hydrated_content_results, *selected_index, *scroll_offset, list_area.width, list_pad_x, theme, query);
         }
-        let list = Paragraph::new(list_lines).style(Style::default().bg(theme.background_secondary));
+        let list = Paragraph::new(list_lines).style(Style::default().bg(surface));
         f.render_widget(list, list_area);
-        render_preview(f, hydrated_content_results.iter().find(|entry| entry.result_index == *selected_index), content_preview.as_ref(), preview_area, query, theme, *search_in_progress);
-        Some(SearchPickerRender { area: popup_area, results_area: list_area })
+        render_preview(f, hydrated_content_results.iter().find(|entry| entry.result_index == *selected_index), content_preview.as_ref(), preview_area, query, theme, surface, *search_in_progress);
+        Some(SearchPickerRender { area: card_area, results_area: list_area })
     } else {
+        let (render_area, pad_x) = dialog_list_rail_area(view.style, card_area, popup_area, inner_area, results_area.y, results_area.height);
         let mut result_lines: Vec<Line> = Vec::new();
-        let max_name_width = (results_area.width as usize).saturating_sub(6);
+        let max_name_width = (render_area.width as usize).saturating_sub(pad_x * 2 + 2);
         match mode {
             SearchPickerMode::Files => {
                 if file_results.is_empty() {
-                    result_lines.push(Line::from(vec![Span::raw(" "), Span::styled(if query.is_empty() { "Type to search files..." } else { "No matching files" }, Style::default().fg(theme.muted))]));
+                    result_lines.push(Line::from(vec![Span::raw(" ".repeat(pad_x)), Span::styled(if query.is_empty() { "Type to search files..." } else { "No matching files" }, Style::default().fg(theme.muted))]));
                 } else {
-                    render_file_results(&mut result_lines, file_results, *selected_index, *scroll_offset, max_name_width, results_area.width, theme);
+                    render_file_results(&mut result_lines, file_results, *selected_index, *scroll_offset, max_name_width, render_area.width, pad_x, theme);
                 }
             }
             SearchPickerMode::Content => {
                 if *search_in_progress {
-                    result_lines.push(Line::from(vec![Span::raw(" "), Span::styled("Searching...", Style::default().fg(theme.muted))]));
+                    result_lines.push(Line::from(vec![Span::raw(" ".repeat(pad_x)), Span::styled("Searching...", Style::default().fg(theme.muted))]));
                 } else if content_results.is_empty() {
-                    result_lines.push(Line::from(vec![Span::raw(" "), Span::styled(if query.is_empty() { "Type to search content..." } else { "No matching content" }, Style::default().fg(theme.muted))]));
+                    result_lines.push(Line::from(vec![Span::raw(" ".repeat(pad_x)), Span::styled(if query.is_empty() { "Type to search content..." } else { "No matching content" }, Style::default().fg(theme.muted))]));
                 } else {
-                    render_content_results(&mut result_lines, hydrated_content_results, *selected_index, *scroll_offset, max_name_width, results_area.width, theme);
+                    render_content_results(&mut result_lines, hydrated_content_results, *selected_index, *scroll_offset, max_name_width, render_area.width, pad_x, theme);
                 }
             }
         }
-        let results = Paragraph::new(result_lines).style(Style::default().bg(theme.background_secondary));
-        f.render_widget(results, results_area);
-        Some(SearchPickerRender { area: popup_area, results_area })
+        let results = Paragraph::new(result_lines).style(Style::default().bg(surface));
+        f.render_widget(results, render_area);
+        Some(SearchPickerRender { area: card_area, results_area: render_area })
     }
 }
-fn render_file_results(lines: &mut Vec<Line>, results: &[crate::app::FilePickerResult], selected_index: usize, scroll_offset: usize, max_name_width: usize, popup_width: u16, theme: &crate::config::Theme) {
+fn render_file_results(lines: &mut Vec<Line>, results: &[crate::app::FilePickerResult], selected_index: usize, scroll_offset: usize, max_name_width: usize, popup_width: u16, pad_x: usize, theme: &crate::config::Theme) {
+    let sel_bg = theme.primary;
+    let sel_fg = theme.background;
+    let content_width = popup_width as usize;
+    let pad = " ".repeat(pad_x);
     for (idx, result) in results.iter().enumerate().skip(scroll_offset).take(POPUP_MAX_VISIBLE_ITEMS) {
         let is_selected = idx == selected_index;
         let display_name = if result.display_name.chars().count() > max_name_width {
@@ -145,39 +159,41 @@ fn render_file_results(lines: &mut Vec<Line>, results: &[crate::app::FilePickerR
         } else {
             result.display_name.clone()
         };
-        let style = if is_selected { Style::default().fg(theme.background).bg(theme.primary).add_modifier(Modifier::BOLD) } else { Style::default().fg(theme.foreground) };
+        let style = if is_selected { Style::default().fg(sel_fg).bg(sel_bg).add_modifier(Modifier::BOLD) } else { Style::default().fg(theme.foreground) };
         if is_selected {
-            let content_width = (popup_width as usize).saturating_sub(2);
-            let used_width = 1 + display_name.chars().count();
+            let used_width = pad_x + display_name.chars().count();
             let padding_right = " ".repeat(content_width.saturating_sub(used_width));
-            lines.push(Line::from(vec![Span::styled(" ".to_string(), style), Span::styled(display_name, style), Span::styled(padding_right, style)]));
+            lines.push(Line::from(vec![Span::styled(pad.clone(), style), Span::styled(display_name, style), Span::styled(padding_right, style)]));
         } else {
-            lines.push(Line::from(vec![Span::raw(" "), Span::styled(display_name, style)]));
+            lines.push(Line::from(vec![Span::raw(pad.clone()), Span::styled(display_name, style)]));
         }
         if let Some(ref folder) = result.folder_hint {
-            let hint_style = if is_selected { Style::default().fg(theme.muted).bg(theme.primary) } else { Style::default().fg(theme.muted) };
+            let hint_style = if is_selected { Style::default().fg(sel_fg).bg(sel_bg) } else { Style::default().fg(theme.muted) };
+            let hint_prefix = " ".repeat(pad_x + 1);
             let hint_text = if folder.chars().count() > max_name_width.saturating_sub(2) {
                 let truncated: String = folder.chars().take(max_name_width.saturating_sub(3)).collect();
-                format!("  {}…", truncated)
+                format!("{hint_prefix}{truncated}…")
             } else {
-                format!("  {}", folder)
+                format!("{hint_prefix}{folder}")
             };
             if is_selected {
-                let content_width = (popup_width as usize).saturating_sub(2);
                 let padding_right = " ".repeat(content_width.saturating_sub(hint_text.chars().count()));
-                lines.push(Line::from(vec![Span::styled(hint_text, hint_style), Span::styled(padding_right, Style::default().bg(theme.primary))]));
+                lines.push(Line::from(vec![Span::styled(hint_text, hint_style), Span::styled(padding_right, Style::default().bg(sel_bg))]));
             } else {
                 lines.push(Line::from(Span::styled(hint_text, hint_style)));
             }
         }
     }
 }
-fn render_content_results(lines: &mut Vec<Line>, results: &[crate::app::HydratedSearchResult], selected_index: usize, scroll_offset: usize, max_name_width: usize, popup_width: u16, theme: &crate::config::Theme) {
+fn render_content_results(lines: &mut Vec<Line>, results: &[crate::app::HydratedSearchResult], selected_index: usize, scroll_offset: usize, max_name_width: usize, popup_width: u16, pad_x: usize, theme: &crate::config::Theme) {
+    let sel_bg = theme.primary;
+    let sel_fg = theme.background;
+    let content_width = popup_width as usize;
+    let pad = " ".repeat(pad_x);
     for entry in results.iter().filter(|entry| entry.result_index >= scroll_offset).take(POPUP_MAX_VISIBLE_ITEMS_CONTENT) {
         let idx = entry.result_index;
         let result = &entry.result;
         let is_selected = idx == selected_index;
-        let content_width = (popup_width as usize).saturating_sub(2);
         let line_hint = format!(":L{}", result.line_number);
         let available_for_title = max_name_width.saturating_sub(line_hint.len() + 1);
         let display_name = if result.display_name.chars().count() > available_for_title {
@@ -186,16 +202,14 @@ fn render_content_results(lines: &mut Vec<Line>, results: &[crate::app::Hydrated
         } else {
             result.display_name.clone()
         };
-        let title_style = if is_selected { Style::default().fg(theme.background).bg(theme.primary).add_modifier(Modifier::BOLD) } else { Style::default().fg(theme.foreground) };
-        let line_hint_style = if is_selected { Style::default().fg(theme.muted).bg(theme.primary) } else { Style::default().fg(theme.muted) };
+        let title_style = if is_selected { Style::default().fg(sel_fg).bg(sel_bg).add_modifier(Modifier::BOLD) } else { Style::default().fg(theme.foreground) };
+        let line_hint_style = if is_selected { Style::default().fg(sel_fg).bg(sel_bg) } else { Style::default().fg(theme.muted) };
+        let used_width = pad_x * 2 + display_name.chars().count() + line_hint.len();
+        let padding = " ".repeat(content_width.saturating_sub(used_width));
         if is_selected {
-            let used_width = 1 + display_name.chars().count() + line_hint.len();
-            let padding = " ".repeat(content_width.saturating_sub(used_width));
-            lines.push(Line::from(vec![Span::styled(" ".to_string(), title_style), Span::styled(display_name, title_style), Span::styled(padding, title_style), Span::styled(line_hint, line_hint_style)]));
+            lines.push(Line::from(vec![Span::styled(pad.clone(), title_style), Span::styled(display_name, title_style), Span::styled(padding, title_style), Span::styled(line_hint, line_hint_style), Span::styled(pad.clone(), line_hint_style)]));
         } else {
-            let used_width = 1 + display_name.chars().count() + line_hint.len();
-            let padding = " ".repeat(content_width.saturating_sub(used_width));
-            lines.push(Line::from(vec![Span::raw(" "), Span::styled(display_name, title_style), Span::raw(padding), Span::styled(line_hint, line_hint_style)]));
+            lines.push(Line::from(vec![Span::raw(pad.clone()), Span::styled(display_name, title_style), Span::raw(padding), Span::styled(line_hint, line_hint_style), Span::raw(pad.clone())]));
         }
         let matched_line = &result.matched_line;
         let match_start = result.match_start;
@@ -210,30 +224,32 @@ fn render_content_results(lines: &mut Vec<Line>, results: &[crate::app::Hydrated
         } else {
             (matched_line.clone(), match_start, match_end)
         };
-        let match_style = if is_selected { Style::default().fg(theme.warning).bg(theme.primary).add_modifier(Modifier::BOLD) } else { Style::default().fg(theme.warning).add_modifier(Modifier::BOLD) };
-        let normal_style = if is_selected { Style::default().fg(theme.muted).bg(theme.primary) } else { Style::default().fg(theme.muted) };
+        let match_style = if is_selected { Style::default().fg(theme.warning).bg(sel_bg).add_modifier(Modifier::BOLD) } else { Style::default().fg(theme.warning).add_modifier(Modifier::BOLD) };
+        let normal_style = if is_selected { Style::default().fg(sel_fg).bg(sel_bg) } else { Style::default().fg(theme.muted) };
         let display_chars: Vec<char> = display_line.chars().collect();
         let before: String = display_chars.iter().take(adj_start).collect();
         let matched: String = display_chars.iter().skip(adj_start).take(adj_end.saturating_sub(adj_start)).collect();
         let after: String = display_chars.iter().skip(adj_end).collect();
+        let sub_pad = " ".repeat(pad_x + 1);
         if is_selected {
-            let used_width = 2 + display_line.chars().count();
+            let used_width = pad_x + 1 + display_line.chars().count();
             let padding_right = " ".repeat(content_width.saturating_sub(used_width));
-            lines.push(Line::from(vec![Span::styled("  ", normal_style), Span::styled(before, normal_style), Span::styled(matched, match_style), Span::styled(after, normal_style), Span::styled(padding_right, normal_style)]));
+            lines.push(Line::from(vec![Span::styled(sub_pad, normal_style), Span::styled(before, normal_style), Span::styled(matched, match_style), Span::styled(after, normal_style), Span::styled(padding_right, normal_style)]));
         } else {
-            lines.push(Line::from(vec![Span::raw("  "), Span::styled(before, normal_style), Span::styled(matched, match_style), Span::styled(after, normal_style)]));
+            lines.push(Line::from(vec![Span::raw(sub_pad), Span::styled(before, normal_style), Span::styled(matched, match_style), Span::styled(after, normal_style)]));
         }
         if let Some(ref folder) = result.folder_hint {
-            let hint_style = if is_selected { Style::default().fg(theme.muted).bg(theme.primary) } else { Style::default().fg(theme.muted) };
+            let hint_style = if is_selected { Style::default().fg(sel_fg).bg(sel_bg) } else { Style::default().fg(theme.muted) };
+            let hint_prefix = " ".repeat(pad_x + 1);
             let hint_text = if folder.chars().count() > max_name_width.saturating_sub(2) {
                 let truncated: String = folder.chars().take(max_name_width.saturating_sub(3)).collect();
-                format!("  {}…", truncated)
+                format!("{hint_prefix}{truncated}…")
             } else {
-                format!("  {}", folder)
+                format!("{hint_prefix}{folder}")
             };
             if is_selected {
                 let padding_right = " ".repeat(content_width.saturating_sub(hint_text.chars().count()));
-                lines.push(Line::from(vec![Span::styled(hint_text, hint_style), Span::styled(padding_right, Style::default().bg(theme.primary))]));
+                lines.push(Line::from(vec![Span::styled(hint_text, hint_style), Span::styled(padding_right, Style::default().bg(sel_bg))]));
             } else {
                 lines.push(Line::from(Span::styled(hint_text, hint_style)));
             }
@@ -243,16 +259,19 @@ fn render_content_results(lines: &mut Vec<Line>, results: &[crate::app::Hydrated
 
 /// Compact content results for the left panel (single line per result)
 /// Format: "L{num} → {matched line with highlighted query}"
-fn render_content_results_compact(lines: &mut Vec<Line>, results: &[crate::app::HydratedSearchResult], selected_index: usize, scroll_offset: usize, area_width: u16, theme: &crate::config::Theme, query: &str) {
+fn render_content_results_compact(lines: &mut Vec<Line>, results: &[crate::app::HydratedSearchResult], selected_index: usize, scroll_offset: usize, area_width: u16, pad_x: usize, theme: &crate::config::Theme, query: &str) {
     let query_lower = query.to_lowercase();
+    let sel_bg = theme.primary;
+    let sel_fg = theme.background;
+    let content_width = area_width as usize;
+    let pad = " ".repeat(pad_x);
     for entry in results.iter().filter(|entry| entry.result_index >= scroll_offset).take(POPUP_MAX_VISIBLE_ITEMS_CONTENT) {
         let idx = entry.result_index;
         let result = &entry.result;
         let is_selected = idx == selected_index;
-        let content_width = (area_width as usize).saturating_sub(2);
         let line_prefix = format!("L{} → ", result.line_number);
         let prefix_len = line_prefix.chars().count();
-        let available_for_content = content_width.saturating_sub(prefix_len + 1); // +1 for leading space
+        let available_for_content = content_width.saturating_sub(prefix_len + pad_x + 1);
         let matched_line = result.matched_line.trim();
         let display_line: String = if matched_line.chars().count() > available_for_content {
             let truncated: String = matched_line.chars().take(available_for_content.saturating_sub(1)).collect();
@@ -260,10 +279,10 @@ fn render_content_results_compact(lines: &mut Vec<Line>, results: &[crate::app::
         } else {
             matched_line.to_string()
         };
-        let prefix_style = if is_selected { Style::default().fg(theme.muted).bg(theme.primary) } else { Style::default().fg(theme.muted) };
-        let normal_style = if is_selected { Style::default().fg(theme.background).bg(theme.primary) } else { Style::default().fg(theme.foreground) };
-        let highlight_style = if is_selected { Style::default().fg(theme.warning).bg(theme.primary).add_modifier(Modifier::BOLD) } else { Style::default().fg(theme.warning).add_modifier(Modifier::BOLD) };
-        let mut spans = vec![Span::styled(" ", normal_style), Span::styled(line_prefix, prefix_style)];
+        let prefix_style = if is_selected { Style::default().fg(sel_fg).bg(sel_bg) } else { Style::default().fg(theme.muted) };
+        let normal_style = if is_selected { Style::default().fg(sel_fg).bg(sel_bg).add_modifier(Modifier::BOLD) } else { Style::default().fg(theme.foreground) };
+        let highlight_style = if is_selected { Style::default().fg(theme.warning).bg(sel_bg).add_modifier(Modifier::BOLD) } else { Style::default().fg(theme.warning).add_modifier(Modifier::BOLD) };
+        let mut spans = vec![Span::styled(pad.clone(), normal_style), Span::styled(line_prefix, prefix_style)];
         if !query_lower.is_empty() {
             let line_lower = display_line.to_lowercase();
             let line_chars: Vec<char> = display_line.chars().collect();
@@ -307,7 +326,7 @@ fn render_content_results_compact(lines: &mut Vec<Line>, results: &[crate::app::
 }
 
 /// Render preview panel showing context around the selected match
-fn render_preview(f: &mut Frame, selected: Option<&crate::app::HydratedSearchResult>, preview: Option<&crate::app::ContentSearchPreview>, area: Rect, query: &str, theme: &crate::config::Theme, search_in_progress: bool) {
+fn render_preview(f: &mut Frame, selected: Option<&crate::app::HydratedSearchResult>, preview: Option<&crate::app::ContentSearchPreview>, area: Rect, query: &str, theme: &crate::config::Theme, surface: Color, search_in_progress: bool) {
     let header_height = 2u16;
     if area.height <= header_height {
         return;
@@ -326,7 +345,7 @@ fn render_preview(f: &mut Frame, selected: Option<&crate::app::HydratedSearchRes
             file_header
         };
         let header_lines = vec![Line::from(vec![Span::styled(" ", Style::default()), Span::styled(display_header, Style::default().fg(theme.primary).add_modifier(Modifier::BOLD))]), Line::from(Span::styled(" ".repeat(area.width as usize), Style::default().fg(theme.muted)))];
-        let header = Paragraph::new(header_lines).style(Style::default().bg(theme.background_secondary));
+        let header = Paragraph::new(header_lines).style(Style::default().bg(surface));
         f.render_widget(header, header_area);
         let mut content_lines: Vec<Line> = Vec::new();
         let mut match_display_line: usize = 0;
@@ -390,7 +409,7 @@ fn render_preview(f: &mut Frame, selected: Option<&crate::app::HydratedSearchRes
         let visible_height = content_area.height as usize;
         let target_position = visible_height / 3;
         let scroll_offset = match_display_line.saturating_sub(target_position);
-        let content = Paragraph::new(content_lines).style(Style::default().bg(theme.background_secondary)).scroll((scroll_offset as u16, 0));
+        let content = Paragraph::new(content_lines).style(Style::default().bg(surface)).scroll((scroll_offset as u16, 0));
         f.render_widget(content, content_area);
     } else {
         let empty_message = if search_in_progress {
@@ -403,10 +422,10 @@ fn render_preview(f: &mut Frame, selected: Option<&crate::app::HydratedSearchRes
         let header_area = Rect { x: area.x, y: area.y, width: area.width, height: 2.min(area.height) };
         let content_area = Rect { x: area.x, y: area.y + header_area.height, width: area.width, height: area.height.saturating_sub(header_area.height) };
         let header_lines = vec![Line::from(Span::styled(" Preview", Style::default().fg(theme.muted))), Line::from(Span::styled(" ".repeat(area.width as usize), Style::default().fg(theme.muted)))];
-        let header = Paragraph::new(header_lines).style(Style::default().bg(theme.background_secondary));
+        let header = Paragraph::new(header_lines).style(Style::default().bg(surface));
         f.render_widget(header, header_area);
         let empty_lines = vec![Line::from(Span::styled(empty_message, Style::default().fg(theme.muted)))];
-        let empty = Paragraph::new(empty_lines).style(Style::default().bg(theme.background_secondary));
+        let empty = Paragraph::new(empty_lines).style(Style::default().bg(surface));
         f.render_widget(empty, content_area);
     }
 }

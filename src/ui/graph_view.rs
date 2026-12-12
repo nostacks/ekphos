@@ -7,12 +7,12 @@ use ratatui::{
     layout::{Alignment, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, Paragraph, Wrap},
+    widgets::{Clear, Padding, Paragraph, Wrap},
     Frame,
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use super::panel::{full_view_block, full_view_inner};
+use super::panel::{dialog_block, full_view_block, full_view_inner, prepare_modal_dialog};
 use crate::app::App;
 use crate::config::Theme;
 use crate::graph::{fit_zoom_for_bounds, GraphIndexNode, GraphMode, GraphNode, GraphRelation};
@@ -775,9 +775,10 @@ fn render_help_overlay(frame: &mut Frame, app: &App, area: Rect) {
         return;
     }
     let popup = Rect::new(area.x + area.width.saturating_sub(width) / 2, area.y + area.height.saturating_sub(height) / 2, width, height);
-    frame.render_widget(Clear, popup);
+    prepare_modal_dialog(frame, app.state.config.style, &app.state.theme, popup, false);
     let text = "EXPLORE\n\n  hjkl / arrows   select spatial neighbor\n  HJKL             pan camera\n  + / -             bounded zoom\n  f / 0             fit all, center\n  Enter             open selected note\n  Space             make selected note the Local root\n\nSHAPE THE VIEW\n\n  v / Tab           Local ↔ Global\n  [ / ]             Local depth (1–5)\n  d                 all → incoming → outgoing\n  /                 title, path, #tag filter\n  n / N             next / previous match\n  o                 toggle Global orphans\n  r                 reset graph controls\n\n  ?                 close this help";
-    let block = Block::default().title(" Graph controls ").borders(Borders::ALL).border_style(Style::default().fg(app.state.theme.primary)).style(Style::default().bg(app.state.theme.dialog.background));
+    let padding = if app.state.config.style.is_flat() { Padding::new(1, 1, 1, 1) } else { Padding::new(2, 2, 1, 1) };
+    let block = dialog_block(app.state.config.style, &app.state.theme, Line::from(" Graph controls "), None, app.state.theme.primary, Some(app.state.theme.dialog.background), false).padding(padding);
     frame.render_widget(Paragraph::new(text).block(block).wrap(Wrap { trim: false }).style(Style::default().fg(app.state.theme.dialog.text)), popup);
 }
 

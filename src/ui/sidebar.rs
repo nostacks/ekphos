@@ -1,12 +1,12 @@
 use ratatui::{
-    layout::{Constraint, Direction, Layout, Rect},
+    layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, List, ListItem, ListState, Paragraph},
     Frame,
 };
 
-use super::panel::{panel_surface, render_accent_bar, render_panel, PanelFrame, SurfaceKind};
+use super::panel::{flat_input_surface, panel_surface, render_panel, PanelFrame, SurfaceKind};
 use super::tree_guides::{plain_indents, tree_guides};
 use crate::app::{CutItem, Focus, Mode, SearchState, SidebarItemKind, VaultState};
 use crate::config::{Config, Theme};
@@ -22,6 +22,9 @@ pub struct SidebarView<'a> {
 }
 
 pub fn render_sidebar(f: &mut Frame, view: SidebarView<'_>, area: Rect) -> Rect {
+    if area.width == 0 || area.height == 0 {
+        return Rect::default();
+    }
     let theme = view.theme;
     let sidebar_theme = &theme.sidebar;
     if view.minimized {
@@ -29,39 +32,31 @@ pub fn render_sidebar(f: &mut Frame, view: SidebarView<'_>, area: Rect) -> Rect 
         return Rect::default();
     }
     let style = view.config.style;
-    let (search_area, list_area) = if view.search.search_active {
-        let search_height = if style.is_flat() { 1 } else { 3 };
-        let chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(search_height), Constraint::Min(0)]).split(area);
-        (Some(chunks[0]), chunks[1])
-    } else {
-        (None, area)
-    };
-    if let Some(search_area) = search_area {
+    let is_searching = view.search.search_active && !view.search.search_query.is_empty();
+    let search_color = if view.search.search_active {
         let has_query = !view.search.search_query.is_empty();
         let has_results = !view.search.search_matched_notes.is_empty();
-        let border_color = if has_query && !has_results {
+        if has_query && !has_results {
             theme.error
         } else if has_query && has_results {
             theme.success
         } else {
             theme.warning
-        };
-        let search_line = Line::from(vec![Span::styled("/", Style::default().fg(theme.foreground)), Span::styled(&view.search.search_query, Style::default().fg(theme.foreground)), Span::styled("_", Style::default().fg(border_color))]);
-        if style.is_flat() {
-            let raised = panel_surface(view.config, theme, SurfaceKind::Raised);
-            let mut search_style = Style::default();
-            if let Some(bg) = raised {
-                search_style = search_style.bg(bg);
-            }
-            let input_area = Rect { x: search_area.x + 1, y: search_area.y, width: search_area.width.saturating_sub(1), height: search_area.height };
-            f.render_widget(Paragraph::new(search_line).style(search_style), input_area);
-            render_accent_bar(f, search_area, border_color, raised);
-        } else {
-            let search_block = Block::default().borders(Borders::ALL).border_style(Style::default().fg(border_color)).title(" Search ");
-            f.render_widget(Paragraph::new(search_line).block(search_block), search_area);
         }
+    } else {
+        theme.primary
+    };
+    let (search_area, list_area) = if view.search.search_active && !style.is_flat() {
+        let chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Min(0)]).split(area);
+        (Some(chunks[0]), chunks[1])
+    } else {
+        (None, area)
+    };
+    if let Some(search_area) = search_area {
+        let search_line = Line::from(vec![Span::styled("/", Style::default().fg(theme.foreground)), Span::styled(&view.search.search_query, Style::default().fg(theme.foreground)), Span::styled("_", Style::default().fg(search_color))]);
+        let search_block = Block::default().borders(Borders::ALL).border_style(Style::default().fg(search_color)).title(" Search ");
+        f.render_widget(Paragraph::new(search_line).block(search_block), search_area);
     }
-    let is_searching = view.search.search_active && !view.search.search_query.is_empty();
     let guide_style = Style::default().fg(theme.muted);
     let tree_lines = view.config.show_tree_lines;
     let depths: Vec<usize> = view.vault.sidebar_items.iter().map(|item| item.depth).collect();
@@ -120,7 +115,7 @@ pub fn render_sidebar(f: &mut Frame, view: SidebarView<'_>, area: Rect) -> Rect 
         })
         .collect();
     let focused = view.focus == Focus::Sidebar && view.mode == Mode::Normal;
-    let title = if is_searching {
+    let list_label = if is_searching {
         let match_count = view.search.search_matched_notes.len();
         let total_count = view.vault.notes.len();
         format!(" Found {}/{} ", match_count, total_count)
@@ -128,28 +123,47 @@ pub fn render_sidebar(f: &mut Frame, view: SidebarView<'_>, area: Rect) -> Rect 
         let note_count = view.vault.sidebar_items.iter().filter(|item| matches!(item.kind, SidebarItemKind::Note { .. })).count();
         format!(" Notes ({}) [{}] ", note_count, view.vault.sort_mode.label())
     };
-    let frame = PanelFrame { style, theme, title, focused, accent: theme.primary, surface: panel_surface(view.config, theme, SurfaceKind::Side) };
+    let (panel_title, panel_accent) = if style.is_flat() && view.search.search_active { (" Search ".to_string(), search_color) } else { (list_label.clone(), theme.primary) };
+    let frame = PanelFrame { style, theme, title: panel_title, focused, accent: panel_accent, surface: panel_surface(view.config, theme, SurfaceKind::Side) };
     let inner = render_panel(f, &frame, list_area);
+    let (items_area, hit_area) = if style.is_flat() && view.search.search_active {
+        let sections = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Length(1), Constraint::Length(1), Constraint::Length(1), Constraint::Min(0)]).split(inner);
+        let input_bg = flat_input_surface(theme);
+        let input_style = Style::default().bg(input_bg);
+        let search_line = Line::from(vec![
+            Span::styled(" /", Style::default().fg(theme.muted).bg(input_bg)),
+            Span::styled(&view.search.search_query, Style::default().fg(theme.foreground).bg(input_bg)),
+            Span::styled("_", Style::default().fg(search_color).bg(input_bg)),
+        ]);
+        let input_lines = vec![Line::default(), search_line, Line::default()];
+        f.render_widget(Paragraph::new(input_lines).style(input_style), sections[0]);
+        let heading = Line::from(Span::styled(list_label.trim().to_string(), Style::default().fg(theme.muted)));
+        f.render_widget(Paragraph::new(heading), sections[2]);
+        let hit_y = sections[4].y.saturating_sub(style.top_inset());
+        let hit_area = Rect::new(list_area.x, hit_y, list_area.width, list_area.bottom().saturating_sub(hit_y));
+        (sections[4], hit_area)
+    } else {
+        (inner, list_area)
+    };
     let sidebar = List::new(items).highlight_style(Style::default().bg(theme.selection).add_modifier(Modifier::BOLD)).highlight_symbol("");
     let mut list_state = ListState::default();
     list_state.select(Some(view.vault.selected_sidebar_index));
-    f.render_stateful_widget(sidebar, inner, &mut list_state);
-    list_area
+    f.render_stateful_widget(sidebar, items_area, &mut list_state);
+    hit_area
 }
 fn render_collapsed_sidebar(f: &mut Frame, view: &SidebarView<'_>, area: Rect) {
     let theme = view.theme;
     let style = view.config.style;
     let focused = view.focus == Focus::Sidebar && view.mode == Mode::Normal;
     let note_count = view.vault.sidebar_items.iter().filter(|item| matches!(item.kind, SidebarItemKind::Note { .. })).count();
+    let frame = PanelFrame { style, theme, title: String::new(), focused, accent: theme.primary, surface: panel_surface(view.config, theme, SurfaceKind::Side) };
+    let inner = render_panel(f, &frame, area);
     let mut lines: Vec<Line> = Vec::new();
-    let available_height = area.height.saturating_sub(style.vertical_inset()) as usize;
-    let padding_top = available_height / 2;
+    let padding_top = (inner.height as usize).saturating_sub(2) / 2;
     for _ in 0..padding_top {
         lines.push(Line::from(""));
     }
-    lines.push(Line::from(Span::styled(" ≡", Style::default().fg(theme.info))));
-    lines.push(Line::from(Span::styled(format!(" {}", note_count), Style::default().fg(theme.foreground))));
-    let frame = PanelFrame { style, theme, title: String::new(), focused, accent: theme.primary, surface: panel_surface(view.config, theme, SurfaceKind::Side) };
-    let inner = render_panel(f, &frame, area);
-    f.render_widget(Paragraph::new(lines), inner);
+    lines.push(Line::from(Span::styled("≡", Style::default().fg(theme.info))));
+    lines.push(Line::from(Span::styled(note_count.to_string(), Style::default().fg(theme.foreground))));
+    f.render_widget(Paragraph::new(lines).alignment(Alignment::Center), inner);
 }

@@ -2,10 +2,11 @@ use ratatui::{
     layout::Rect,
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, Paragraph},
+    widgets::{Block, Clear, Paragraph},
     Frame,
 };
 
+use super::panel::popup_block;
 use crate::app::App;
 
 const DIALOG_WIDTH: u16 = 35;
@@ -17,10 +18,21 @@ pub fn render_search_dialog(f: &mut Frame, app: &App, content_area: Rect) {
     }
     let theme = &app.state.theme;
     let dialog_x = content_area.x.saturating_add(content_area.width).saturating_sub(DIALOG_WIDTH + 1);
-    let dialog_y = content_area.y + 1;
+    let dialog_y = content_area.y + app.state.config.style.top_inset();
     let dialog_width = DIALOG_WIDTH.min(content_area.width.saturating_sub(2));
     let dialog_area = Rect::new(dialog_x, dialog_y, dialog_width, DIALOG_HEIGHT);
-    f.render_widget(Clear, dialog_area);
+    if app.state.config.style.is_flat() {
+        let frame_area = f.area();
+        let left = dialog_area.x.saturating_sub(1).max(frame_area.x);
+        let top = dialog_area.y.saturating_sub(1).max(frame_area.y);
+        let right = dialog_area.right().saturating_add(1).min(frame_area.right());
+        let bottom = dialog_area.bottom().saturating_add(1).min(frame_area.bottom());
+        let card_area = Rect::new(left, top, right.saturating_sub(left), bottom.saturating_sub(top));
+        f.render_widget(Clear, card_area);
+        f.render_widget(Block::default().style(Style::default().bg(theme.flat.surface_raised)), card_area);
+    } else {
+        f.render_widget(Clear, dialog_area);
+    }
     let query = &app.search.buffer_search.query;
     let cursor = "_";
     let match_count = app.search.buffer_search.matches.len();
@@ -50,7 +62,7 @@ pub fn render_search_dialog(f: &mut Frame, app: &App, content_area: Rect) {
     } else {
         theme.search.border
     };
-    let dialog = Paragraph::new(vec![input_line])
-        .block(Block::default().title(" Find ").title_bottom(Line::from(Span::styled(&hint_text, Style::default().fg(theme.search.match_count))).right_aligned()).borders(Borders::ALL).border_style(Style::default().fg(border_color)).style(Style::default().bg(theme.search.background)));
+    let block = popup_block(app.state.config.style, theme, Some(Line::from(" Find ")), Some(Line::from(Span::styled(hint_text, Style::default().fg(theme.search.match_count))).right_aligned()), border_color, theme.search.background, false);
+    let dialog = Paragraph::new(vec![input_line]).block(block);
     f.render_widget(dialog, dialog_area);
 }

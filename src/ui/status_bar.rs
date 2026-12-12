@@ -220,6 +220,11 @@ pub fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
         spans.push(Span::styled(" ".repeat(right_margin), bg_style));
     }
     let status_line = Line::from(spans);
-    let status_bar = Paragraph::new(status_line).style(bg_style);
+    let mut lines = Vec::with_capacity(area.height as usize);
+    for _ in 1..area.height {
+        lines.push(Line::default());
+    }
+    lines.push(status_line);
+    let status_bar = Paragraph::new(lines).style(bg_style);
     f.render_widget(status_bar, area);
 }

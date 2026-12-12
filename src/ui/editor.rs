@@ -6,7 +6,7 @@ use ratatui::{
     Frame,
 };
 
-use super::panel::{panel_surface, render_accent_bar, SurfaceKind};
+use super::panel::{panel_surface, render_top_accent_bar, SurfaceKind};
 use crate::app::{BlockInsertMode, EditorSession};
 use crate::config::{Config, EditingMode, StyleMode, Theme};
 use crate::keybindings::{AppCommand, Keymap};
@@ -55,14 +55,18 @@ pub fn render_editor(f: &mut Frame, view: EditorView<'_>, layout: EditorLayout) 
     if view.zen_mode {
         render_zen_status_line(f, &view, Rect { x: editor_area.x, y: editor_area.y.saturating_sub(2), width: editor_area.width, height: 1 });
     }
-    f.render_widget(&**view.editor, editor_area);
     if !view.zen_mode && view.config.style.is_flat() {
-        render_accent_bar(f, editor_area, view.editor.block_accent, panel_surface(view.config, view.theme, SurfaceKind::Content));
+        let bar_area = Rect::new(editor_area.x, editor_area.y, editor_area.width, 1.min(editor_area.height));
+        render_top_accent_bar(f, bar_area, view.editor.block_accent, panel_surface(view.config, view.theme, SurfaceKind::Content));
+        let body_area = Rect::new(editor_area.x, editor_area.y.saturating_add(1), editor_area.width, editor_area.height.saturating_sub(1));
+        f.render_widget(&**view.editor, body_area);
+    } else {
+        f.render_widget(&**view.editor, editor_area);
     }
     if view.editor.uses_native_cursor() {
         let (cursor_row, _cursor_col) = view.editor.cursor();
         let scroll_top = view.editor.editor_scroll_top;
-        let y_offset: u16 = if view.zen_mode { 0 } else { 1 }; // border offset
+        let y_offset: u16 = if view.zen_mode { 0 } else { view.config.style.top_inset() };
         let x_offset: u16 = if view.zen_mode { 0 } else { 1 }; // border offset
         let content_left_offset = view.editor.content_left_offset();
         if cursor_row >= scroll_top {
@@ -102,7 +106,7 @@ pub fn render_editor(f: &mut Frame, view: EditorView<'_>, layout: EditorLayout) 
         let (cursor_row, _cursor_col) = view.editor.cursor();
         let scroll_top = view.editor.editor_scroll_top;
         let (has_left_overflow, has_right_overflow) = view.editor.get_overflow_info();
-        let y_offset = if view.zen_mode { 0 } else { 1 };
+        let y_offset = if view.zen_mode { 0 } else { view.config.style.top_inset() };
         if cursor_row >= scroll_top && view.editor.visible_row_distance(scroll_top, cursor_row) < inner_height {
             let y = editor_area.y + y_offset + view.editor.visible_row_distance(scroll_top, cursor_row) as u16;
             if has_left_overflow {

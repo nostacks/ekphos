@@ -87,6 +87,6 @@ bold = "#ea999c"
 italic = "#f4b8e4"
 
 [ui.flat]
-surface = "#292c3c"
+surface = "#303446"
 surface_raised = "#414559"
-content_bg = "#303446"
+content_bg = "#292c3c"

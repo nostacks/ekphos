@@ -4,11 +4,12 @@ use ratatui::{
     layout::{Alignment, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, Paragraph},
+    widgets::{Clear, Paragraph},
     Frame,
 };
 use unicode_width::UnicodeWidthStr;
 
+use super::panel::{popup_block, render_accent_bar};
 use crate::app::{App, ToastKind};
 
 /// Maximum width of a toast box, including borders.
@@ -38,8 +39,13 @@ pub fn render_toast(f: &mut Frame, app: &App) {
     let toast_area = Rect { x: area.x + area.width.saturating_sub(box_width + 1), y: area.y + area.height.saturating_sub(box_height + 1), width: box_width, height: box_height };
     f.render_widget(Clear, toast_area);
     let lines: Vec<Line> = wrapped.into_iter().map(|l| Line::from(Span::styled(l, Style::default().fg(theme.foreground)))).collect();
-    let widget = Paragraph::new(lines).block(Block::default().title(Span::styled(label, Style::default().fg(accent).add_modifier(Modifier::BOLD))).borders(Borders::ALL).border_style(Style::default().fg(accent)).style(Style::default().bg(theme.background_secondary))).alignment(Alignment::Left);
+    let style = app.state.config.style;
+    let block = popup_block(style, theme, Some(Line::from(Span::styled(label, Style::default().fg(accent).add_modifier(Modifier::BOLD)))), None, accent, theme.background_secondary, false);
+    let widget = Paragraph::new(lines).block(block).alignment(Alignment::Left);
     f.render_widget(widget, toast_area);
+    if style.is_flat() {
+        render_accent_bar(f, toast_area, accent, Some(theme.flat.surface_raised));
+    }
 }
 
 /// Greedy word-wrap to `width` display columns, honoring explicit newlines.

@@ -12,7 +12,7 @@ use ratatui::{
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use super::panel::{panel_surface, render_panel, PanelFrame, SurfaceKind};
+use super::panel::{dialog_block, dialog_surface, panel_surface, popup_block, prepare_modal_dialog, render_panel, PanelFrame, SurfaceKind};
 use crate::app::{App, CanvasEditorLayout, CanvasInteraction, CanvasMenuAction, CanvasMenuTarget, CanvasNodeEditor, CanvasOverlay, CanvasResizeHandle, Focus};
 use crate::config::Theme;
 use crate::keybindings::AppCommand;
@@ -362,12 +362,13 @@ fn render_canvas_overlay(frame: &mut Frame, app: &mut App, graph_area: Rect, the
                 menu.area = area;
                 menu.item_rects.clone_from(&item_rects);
             }
+            let surface = if app.state.config.style.is_flat() { theme.flat.surface_raised } else { theme.background_secondary };
             frame.render_widget(Clear, area);
-            frame.render_widget(Block::default().borders(Borders::ALL).border_type(BorderType::Rounded).border_style(Style::default().fg(theme.primary)).style(Style::default().bg(theme.background_secondary)), area);
+            frame.render_widget(popup_block(app.state.config.style, theme, None, None, theme.primary, theme.background_secondary, true), area);
             for (index, (action, row)) in item_rects.iter().enumerate() {
                 let selected = index == selected_index;
                 let marker = if selected { "◆" } else { " " };
-                render_overlay_row(frame, *row, format!(" {marker} {}", canvas_menu_label(*action, target)), selected, theme);
+                render_overlay_row(frame, *row, format!(" {marker} {}", canvas_menu_label(*action, target)), selected, theme, surface);
             }
         }
         CanvasOverlay::FilePicker(picker) => {
@@ -380,26 +381,30 @@ fn render_canvas_overlay(frame: &mut Frame, app: &mut App, graph_area: Rect, the
             let visible_count = results.len().clamp(1, VISIBLE_RESULTS);
             let height = (visible_count as u16 + 4).min(graph_area.height.max(1));
             let area = centered_rect(graph_area, width, height);
-            let results_area = Rect::new(area.x + 1, area.y + 3, area.width.saturating_sub(2), area.height.saturating_sub(4));
+            let style = app.state.config.style;
+            let surface = dialog_surface(style, theme, theme.background_secondary);
+            let card_area = prepare_modal_dialog(frame, style, theme, area, false);
+            let block = dialog_block(style, theme, Line::from(" Add file card "), None, theme.primary, Some(theme.background_secondary), true);
+            let inner = block.inner(area);
+            let results_area = Rect::new(inner.x, inner.y.saturating_add(2), inner.width, inner.height.saturating_sub(2));
             let result_rects = results.iter().enumerate().skip(scroll_offset).take(results_area.height as usize).map(|(index, _)| (index, Rect::new(results_area.x, results_area.y + (index - scroll_offset) as u16, results_area.width, 1))).collect::<Vec<_>>();
             if let CanvasOverlay::FilePicker(picker) = &mut app.structured.canvas.overlay {
-                picker.area = area;
+                picker.area = card_area;
                 picker.result_rects.clone_from(&result_rects);
             }
-            frame.render_widget(Clear, area);
-            let block = Block::default().borders(Borders::ALL).border_type(BorderType::Rounded).border_style(Style::default().fg(theme.primary)).style(Style::default().bg(theme.background_secondary)).title(" Add file card ");
             frame.render_widget(block, area);
-            let query_area = Rect::new(area.x + 2, area.y + 1, area.width.saturating_sub(4), 1);
-            frame.render_widget(Paragraph::new(format!("Search: {query}")).style(Style::default().fg(theme.foreground).bg(theme.background_secondary)), query_area);
-            frame.render_widget(Paragraph::new("Enter add · Esc cancel").style(Style::default().fg(theme.muted).bg(theme.background_secondary)), Rect::new(area.x + 2, area.y + 2, area.width.saturating_sub(4), 1));
+            let query_area = Rect::new(inner.x, inner.y, inner.width, 1.min(inner.height));
+            frame.render_widget(Paragraph::new(format!("Search: {query}")).style(Style::default().fg(theme.foreground).bg(surface)), query_area);
+            if inner.height > 1 {
+                frame.render_widget(Paragraph::new("Enter add   Esc cancel").style(Style::default().fg(theme.muted).bg(surface)), Rect::new(inner.x, inner.y + 1, inner.width, 1));
+            }
             if results.is_empty() {
-                frame.render_widget(Paragraph::new("No matching vault files").style(Style::default().fg(theme.muted).bg(theme.background_secondary)), results_area);
+                frame.render_widget(Paragraph::new("No matching vault files").style(Style::default().fg(theme.muted).bg(surface)), results_area);
             } else {
                 for ((index, result), (_, row)) in results.iter().enumerate().skip(scroll_offset).take(results_area.height as usize).zip(&result_rects) {
                     let selected = index == selected_index;
-                    let marker = if selected { "◆" } else { " " };
                     let hint = result.folder_hint.as_deref().map(|folder| format!(" — {folder}")).unwrap_or_default();
-                    render_overlay_row(frame, *row, format!(" {marker} {}{hint}", result.display_name), selected, theme);
+                    render_overlay_row(frame, *row, format!(" {}{hint}", result.display_name), selected, theme, surface);
                 }
             }
             let query_width = query.width() as u16;
@@ -410,9 +415,9 @@ fn render_canvas_overlay(frame: &mut Frame, app: &mut App, graph_area: Rect, the
     }
 }
 
-fn render_overlay_row(frame: &mut Frame, area: Rect, label: String, selected: bool, theme: &Theme) {
-    let style = if selected { Style::default().fg(theme.background).bg(theme.primary).add_modifier(Modifier::BOLD) } else { Style::default().fg(theme.foreground).bg(theme.background_secondary) };
-    fill_rect(frame.buffer_mut(), area, if selected { theme.primary } else { theme.background_secondary });
+fn render_overlay_row(frame: &mut Frame, area: Rect, label: String, selected: bool, theme: &Theme, surface: Color) {
+    let style = if selected { Style::default().fg(theme.background).bg(theme.primary).add_modifier(Modifier::BOLD) } else { Style::default().fg(theme.foreground).bg(surface) };
+    fill_rect(frame.buffer_mut(), area, if selected { theme.primary } else { surface });
     frame.render_widget(Paragraph::new(label).style(style), area);
 }
 

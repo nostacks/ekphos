@@ -2,36 +2,85 @@ use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Margin, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, Paragraph, Wrap},
+    widgets::{Block, Paragraph, Wrap},
     Frame,
 };
 
+use super::panel::{dialog_block, dialog_list_rail_area, flat_input_surface, prepare_modal_dialog};
 use crate::app::App;
-use crate::config::{EditingMode, Theme};
+use crate::config::{EditingMode, StyleMode, Theme};
 use crate::keybindings::{AppCommand, KeybindingFallback};
 
 const TITLE_MAIN: &[&str] = &["████████ ██   ██ ██████  ██   ██  ██████  ███████", "██       ██  ██  ██   ██ ██   ██ ██    ██ ██     ", "█████    █████   ██████  ███████ ██    ██ ███████", "██       ██  ██  ██      ██   ██ ██    ██      ██", "████████ ██   ██ ██      ██   ██  ██████  ███████"];
 const CHANGELOG: &str = include_str!("../../CHANGELOG.md");
 const ANNOUNCEMENT_HORIZONTAL_PADDING: usize = 2;
 
+fn flat_input_line(theme: &Theme, value: &str, suffix: &str, inner_width: u16) -> Line<'static> {
+    let input_bg = flat_input_surface(theme);
+    let bg_style = Style::default().bg(input_bg);
+    let field_width = (inner_width as usize).saturating_sub(4).clamp(16, 48);
+    let content_len = 1 + value.chars().count() + 1 + suffix.chars().count() + 1;
+    let trail = " ".repeat(field_width.saturating_sub(content_len));
+    let mut spans = vec![
+        Span::styled(" ", bg_style),
+        Span::styled(value.to_string(), Style::default().fg(theme.foreground).bg(input_bg)),
+        Span::styled("█", Style::default().fg(theme.cursor).bg(input_bg)),
+    ];
+    if !suffix.is_empty() {
+        spans.push(Span::styled(suffix.to_string(), Style::default().fg(theme.info).bg(input_bg)));
+    }
+    spans.push(Span::styled(format!("{trail} "), bg_style));
+    Line::from(spans)
+}
+
+fn flat_action_hints(theme: &Theme, items: &[(&str, &str)]) -> Line<'static> {
+    let key_style = Style::default().fg(theme.foreground).add_modifier(Modifier::BOLD);
+    let label_style = Style::default().fg(theme.muted);
+    let mut spans = Vec::with_capacity(items.len() * 3);
+    for (idx, (key, label)) in items.iter().enumerate() {
+        if idx > 0 {
+            spans.push(Span::raw("   "));
+        }
+        spans.push(Span::styled((*key).to_string(), key_style));
+        spans.push(Span::styled(format!(" {label}"), label_style));
+    }
+    Line::from(spans)
+}
+
 pub fn render_editor_mode_selector(frame: &mut Frame, app: &App) {
     let area = frame.area();
-    let width = area.width.min(36);
+    let width = area.width.min(40);
     let height = area.height.min(9);
     let rect = Rect::new(area.x + (area.width - width) / 2, area.y + (area.height - height) / 2, width, height);
-    frame.render_widget(Clear, rect);
-    let block = Block::default().title(" Editing mode ").borders(Borders::ALL).border_style(Style::default().fg(app.state.theme.primary));
+    let style = app.state.config.style;
+    let theme = &app.state.theme;
+    let card_area = prepare_modal_dialog(frame, style, theme, rect, false);
+    let block = dialog_block(style, theme, Line::from(" Editing mode "), None, theme.primary, Some(theme.dialog.background), false);
+    let inner = block.inner(rect);
     let modes = [EditingMode::Standard, EditingMode::Vim, EditingMode::Helix];
-    let mut lines = vec![Line::from("")];
+    frame.render_widget(block, rect);
+    let list_y = inner.y.saturating_add(1);
+    let list_h = (modes.len() as u16).min(inner.bottom().saturating_sub(list_y));
+    let (rail_area, pad_x) = dialog_list_rail_area(style, card_area, rect, inner, list_y, list_h);
+    let pad = " ".repeat(pad_x);
+    let mut list_lines = Vec::with_capacity(modes.len());
     for mode in modes {
         let selected = mode == app.state.editor_mode_selected;
-        let marker = if selected { " › " } else { "   " };
-        let style = if selected { Style::default().fg(app.state.theme.primary).add_modifier(Modifier::BOLD) } else { Style::default().fg(app.state.theme.foreground) };
-        lines.push(Line::from(Span::styled(format!("{marker}{}", mode.display_name()), style)));
+        let name = mode.display_name();
+        let used = pad_x + name.chars().count();
+        let trail = " ".repeat((rail_area.width as usize).saturating_sub(used));
+        if selected {
+            let bar = Style::default().fg(theme.background).bg(theme.primary).add_modifier(Modifier::BOLD);
+            list_lines.push(Line::from(vec![Span::styled(pad.clone(), bar), Span::styled(name, bar), Span::styled(trail, bar)]));
+        } else {
+            list_lines.push(Line::from(vec![Span::raw(pad.clone()), Span::styled(name, Style::default().fg(theme.dialog.text))]));
+        }
     }
-    lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(" Enter select · Esc cancel", Style::default().fg(app.state.theme.muted))));
-    frame.render_widget(Paragraph::new(lines).block(block), rect);
+    frame.render_widget(Paragraph::new(list_lines), rail_area);
+    let footer_y = list_y.saturating_add(list_h).saturating_add(1);
+    if footer_y < inner.bottom() {
+        frame.render_widget(Paragraph::new(flat_action_hints(theme, &[("Enter", "select")])), Rect::new(inner.x, footer_y, inner.width, 1));
+    }
 }
 
 struct HelpEntry {
@@ -128,31 +177,30 @@ pub fn render_keybinding_warning(f: &mut Frame, app: &App) {
         return;
     }
     let dialog_area = Rect { x: area.x + area.width.saturating_sub(width) / 2, y: area.y + area.height.saturating_sub(height) / 2, width, height };
-    f.render_widget(Clear, dialog_area);
-    let block = Block::default().title(Span::styled(" Keybinding Warning ", Style::default().fg(app.state.theme.warning).add_modifier(Modifier::BOLD))).borders(Borders::ALL).border_style(Style::default().fg(app.state.theme.warning)).style(Style::default().bg(app.state.theme.background_secondary));
+    prepare_modal_dialog(f, app.state.config.style, &app.state.theme, dialog_area, false);
+    let block = dialog_block(app.state.config.style, &app.state.theme, Line::from(Span::styled(" Keybinding Warning ", Style::default().fg(app.state.theme.warning).add_modifier(Modifier::BOLD))), None, app.state.theme.warning, Some(app.state.theme.background_secondary), false);
     let inner = block.inner(dialog_area);
     f.render_widget(block, dialog_area);
     let fallback = match warning.fallback {
         KeybindingFallback::Defaults => "Custom keybindings were not applied; built-in defaults are active.",
         KeybindingFallback::Previous => "Custom keybindings were not applied; the previous valid bindings remain active.",
     };
-    let sections = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Min(1), Constraint::Length(4)]).split(inner);
+    let sections = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(1), Constraint::Length(3), Constraint::Min(1), Constraint::Length(1), Constraint::Length(3)]).split(inner);
     let header = vec![Line::from(Span::styled(fallback, Style::default().fg(app.state.theme.foreground))), Line::from(""), Line::from(Span::styled("Resolve every item below:", Style::default().fg(app.state.theme.error).add_modifier(Modifier::BOLD)))];
-    f.render_widget(Paragraph::new(header).wrap(Wrap { trim: false }), sections[0]);
+    f.render_widget(Paragraph::new(header).wrap(Wrap { trim: false }), sections[1]);
     let issues: Vec<Line> = warning.issues.iter().map(|issue| Line::from(vec![Span::styled("• ", Style::default().fg(app.state.theme.error)), Span::styled(issue, Style::default().fg(app.state.theme.foreground))])).collect();
-    f.render_widget(Paragraph::new(issues).wrap(Wrap { trim: false }).scroll((warning.scroll.min(u16::MAX as usize) as u16, 0)), sections[1]);
+    f.render_widget(Paragraph::new(issues).wrap(Wrap { trim: false }).scroll((warning.scroll.min(u16::MAX as usize) as u16, 0)), sections[2]);
     let footer = vec![
         Line::from(Span::styled("Use j/k, arrows, or Page Up/Down to scroll.", Style::default().fg(app.state.theme.muted))),
         Line::from(vec![Span::styled("Config: ", Style::default().fg(app.state.theme.muted)), Span::styled(app.config_path().display().to_string(), Style::default().fg(app.state.theme.info))]),
         Line::from(Span::styled("Edit the config and reload. Press Enter or Esc to dismiss.", Style::default().fg(app.state.theme.muted))),
     ];
-    f.render_widget(Paragraph::new(footer).alignment(Alignment::Left).wrap(Wrap { trim: false }), sections[2]);
+    f.render_widget(Paragraph::new(footer).alignment(Alignment::Left).wrap(Wrap { trim: false }), sections[4]);
 }
-fn render_flat_title(theme: &Theme, dialog_width: u16) -> Vec<Line<'static>> {
+fn render_flat_title(theme: &Theme, inner_width: u16) -> Vec<Line<'static>> {
     let main_color = theme.dialog.title;
     let title_width = TITLE_MAIN[0].chars().count();
-    let inner_width = dialog_width.saturating_sub(2) as usize; // minus borders
-    let left_pad = inner_width.saturating_sub(title_width) / 2;
+    let left_pad = (inner_width as usize).saturating_sub(title_width) / 2;
     let padding = " ".repeat(left_pad);
     TITLE_MAIN
         .iter()
@@ -163,15 +211,17 @@ fn render_flat_title(theme: &Theme, dialog_width: u16) -> Vec<Line<'static>> {
         .collect()
 }
 
-pub fn render_welcome_dialog(f: &mut Frame, theme: &Theme) {
+pub fn render_welcome_dialog(f: &mut Frame, theme: &Theme, style: StyleMode) {
     let area = f.area();
     let dialog_theme = &theme.dialog;
-    let dialog_width = 60.min(area.width.saturating_sub(4));
+    let dialog_width = 62.min(area.width.saturating_sub(4));
     let dialog_height = 24.min(area.height.saturating_sub(4));
     let dialog_area = Rect { x: (area.width.saturating_sub(dialog_width)) / 2, y: (area.height.saturating_sub(dialog_height)) / 2, width: dialog_width, height: dialog_height };
-    f.render_widget(Clear, dialog_area);
+    prepare_modal_dialog(f, style, theme, dialog_area, false);
+    let block = dialog_block(style, theme, Line::from(" Welcome "), None, dialog_theme.border, Some(dialog_theme.background), false);
+    let inner_width = block.inner(dialog_area).width;
     let mut welcome_text = vec![Line::from("")];
-    welcome_text.extend(render_flat_title(theme, dialog_width));
+    welcome_text.extend(render_flat_title(theme, inner_width));
     welcome_text.extend(vec![
         Line::from(""),
         Line::from(Span::styled("A lightweight markdown research tool", Style::default().fg(dialog_theme.text))),
@@ -184,9 +234,9 @@ pub fn render_welcome_dialog(f: &mut Frame, theme: &Theme) {
         Line::from(""),
         Line::from(Span::styled("Read the docs at docs.ekphos.xyz", Style::default().fg(dialog_theme.text))),
         Line::from(""),
-        Line::from(Span::styled("Press Enter or Space to continue", Style::default().fg(theme.muted).add_modifier(Modifier::ITALIC))),
+        flat_action_hints(theme, &[("Enter / Space", "continue")]),
     ]);
-    let welcome = Paragraph::new(welcome_text).block(Block::default().title(" Welcome ").borders(Borders::ALL).border_style(Style::default().fg(dialog_theme.border)).style(Style::default().bg(dialog_theme.background))).alignment(Alignment::Center);
+    let welcome = Paragraph::new(welcome_text).block(block).alignment(Alignment::Center);
     f.render_widget(welcome, dialog_area);
 }
 
@@ -310,12 +360,12 @@ pub(crate) fn render_changelog_dialog_for_version(f: &mut Frame, app: &App, vers
     let dialog_width = 76.min(area.width.saturating_sub(4));
     let dialog_height = 22.min(area.height.saturating_sub(4));
     let dialog_area = Rect { x: (area.width.saturating_sub(dialog_width)) / 2, y: (area.height.saturating_sub(dialog_height)) / 2, width: dialog_width, height: dialog_height };
-    f.render_widget(Clear, dialog_area);
+    prepare_modal_dialog(f, app.state.config.style, theme, dialog_area, false);
     let title = format!(" What's new in Ekphos v{version} ");
-    let block = Block::default().title(title).borders(Borders::ALL).border_style(Style::default().fg(theme.dialog.border)).style(Style::default().bg(theme.dialog.background));
+    let block = dialog_block(app.state.config.style, theme, Line::from(title), None, theme.dialog.border, Some(theme.dialog.background), false);
     let inner = block.inner(dialog_area);
     f.render_widget(block, dialog_area);
-    let padded = inner.inner(Margin { horizontal: 2, vertical: 1 });
+    let padded = inner.inner(Margin { horizontal: 0, vertical: 1 });
     let sections = Layout::default().direction(Direction::Vertical).constraints([Constraint::Min(0), Constraint::Length(1), Constraint::Length(3)]).split(padded);
     let notes = release_notes(CHANGELOG, version).or_else(|| release_notes(CHANGELOG, "Unreleased")).unwrap_or("No summary is available for this version.");
     let lines = changelog_lines(notes, theme, sections[0].width);
@@ -356,18 +406,20 @@ pub fn render_onboarding_dialog(f: &mut Frame, app: &App) {
     let dialog_width = 60.min(area.width.saturating_sub(4));
     let dialog_height = 12.min(area.height.saturating_sub(4));
     let dialog_area = Rect { x: (area.width.saturating_sub(dialog_width)) / 2, y: (area.height.saturating_sub(dialog_height)) / 2, width: dialog_width, height: dialog_height };
-    f.render_widget(Clear, dialog_area);
+    prepare_modal_dialog(f, app.state.config.style, theme, dialog_area, false);
+    let block = dialog_block(app.state.config.style, theme, Line::from(" Setup "), None, theme.primary, Some(theme.background), false);
+    let inner_width = block.inner(dialog_area).width;
     let content = vec![
         Line::from(""),
         Line::from(Span::styled("Welcome to Ekphos!", Style::default().fg(theme.primary).add_modifier(Modifier::BOLD))),
         Line::from(""),
         Line::from(Span::styled("Where would you like to store your notes?", Style::default().fg(theme.foreground))),
         Line::from(""),
-        Line::from(vec![Span::styled("> ", Style::default().fg(theme.warning)), Span::styled(&app.state.input_buffer, Style::default().fg(theme.foreground)), Span::styled("█", Style::default().fg(theme.cursor))]),
+        flat_input_line(theme, &app.state.input_buffer, "", inner_width),
         Line::from(""),
-        Line::from(Span::styled("Press Enter to confirm", Style::default().fg(theme.muted).add_modifier(Modifier::ITALIC))),
+        flat_action_hints(theme, &[("Enter", "confirm")]),
     ];
-    let dialog = Paragraph::new(content).block(Block::default().title(" Setup ").borders(Borders::ALL).border_style(Style::default().fg(theme.primary)).style(Style::default().bg(theme.background))).alignment(Alignment::Center);
+    let dialog = Paragraph::new(content).block(block).alignment(Alignment::Center);
     f.render_widget(dialog, dialog_area);
 }
 
@@ -381,12 +433,17 @@ pub fn render_create_document_dialog(f: &mut Frame, app: &App, kind: crate::vaul
     let dialog_width = 62.min(area.width.saturating_sub(4));
     let dialog_height = dialog_height.min(area.height.saturating_sub(4));
     let dialog_area = Rect { x: (area.width.saturating_sub(dialog_width)) / 2, y: (area.height.saturating_sub(dialog_height)) / 2, width: dialog_width, height: dialog_height };
-    f.render_widget(Clear, dialog_area);
-    let mut type_spans = vec![Span::styled("Type: ", Style::default().fg(theme.foreground))];
-    for candidate in [crate::vault::VaultFileKind::Markdown, crate::vault::VaultFileKind::Canvas, crate::vault::VaultFileKind::Base] {
-        let style = if candidate == kind { Style::default().fg(theme.background).bg(theme.selection).add_modifier(Modifier::BOLD) } else { Style::default().fg(theme.muted) };
-        type_spans.push(Span::styled(format!(" {} ", candidate.display_name()), style));
-        type_spans.push(Span::raw(" "));
+    prepare_modal_dialog(f, app.state.config.style, theme, dialog_area, false);
+    let border_color = if has_error { theme.error } else { theme.success };
+    let block = dialog_block(app.state.config.style, theme, Line::from(" New Document "), None, border_color, Some(theme.background), false);
+    let inner_width = block.inner(dialog_area).width;
+    let mut type_spans = vec![Span::styled("Type   ", Style::default().fg(theme.muted))];
+    for (idx, candidate) in [crate::vault::VaultFileKind::Markdown, crate::vault::VaultFileKind::Canvas, crate::vault::VaultFileKind::Base].into_iter().enumerate() {
+        if idx > 0 {
+            type_spans.push(Span::raw("   "));
+        }
+        let style = if candidate == kind { Style::default().fg(theme.primary).add_modifier(Modifier::BOLD) } else { Style::default().fg(theme.muted) };
+        type_spans.push(Span::styled(candidate.display_name(), style));
     }
     let mut content = vec![Line::from(""), Line::from(type_spans), Line::from(""), Line::from(Span::styled("Enter document name:", Style::default().fg(theme.foreground)))];
     if let Some(ref folder_path) = app.vault.target_folder {
@@ -397,15 +454,14 @@ pub fn render_create_document_dialog(f: &mut Frame, app: &App, kind: crate::vaul
     content.push(Line::from(""));
     let suffix = format!(".{}", kind.extension());
     let shown_suffix = if app.state.input_buffer.trim_end().ends_with(&suffix) { String::new() } else { suffix };
-    content.push(Line::from(vec![Span::styled("> ", Style::default().fg(theme.warning)), Span::styled(&app.state.input_buffer, Style::default().fg(theme.foreground)), Span::styled("█", Style::default().fg(theme.cursor)), Span::styled(shown_suffix, Style::default().fg(theme.info))]));
+    content.push(flat_input_line(theme, &app.state.input_buffer, &shown_suffix, inner_width));
     if let Some(ref error) = app.state.dialog_error {
         content.push(Line::from(""));
         content.push(Line::from(Span::styled(error.as_str(), Style::default().fg(theme.error))));
     }
     content.push(Line::from(""));
-    content.push(Line::from(Span::styled("Tab/←/→: Type  Enter: Create  Esc: Cancel", Style::default().fg(theme.muted).add_modifier(Modifier::ITALIC))));
-    let border_color = if has_error { theme.error } else { theme.success };
-    let dialog = Paragraph::new(content).block(Block::default().title(" New Document ").borders(Borders::ALL).border_style(Style::default().fg(border_color)).style(Style::default().bg(theme.background))).alignment(Alignment::Center);
+    content.push(flat_action_hints(theme, &[("Tab / ←→", "type"), ("Enter", "create")]));
+    let dialog = Paragraph::new(content).block(block).alignment(Alignment::Center);
     f.render_widget(dialog, dialog_area);
 }
 
@@ -415,7 +471,7 @@ pub fn render_delete_confirm_dialog(f: &mut Frame, app: &App) {
     let dialog_width = 50.min(area.width.saturating_sub(4));
     let dialog_height = 9.min(area.height.saturating_sub(4));
     let dialog_area = Rect { x: (area.width.saturating_sub(dialog_width)) / 2, y: (area.height.saturating_sub(dialog_height)) / 2, width: dialog_width, height: dialog_height };
-    f.render_widget(Clear, dialog_area);
+    prepare_modal_dialog(f, app.state.config.style, theme, dialog_area, false);
     let note_name = app.current_note().map(|n| n.title.as_str()).unwrap_or("this note");
     let content = vec![
         Line::from(""),
@@ -423,9 +479,10 @@ pub fn render_delete_confirm_dialog(f: &mut Frame, app: &App) {
         Line::from(""),
         Line::from(Span::styled(note_name, Style::default().fg(theme.foreground))),
         Line::from(""),
-        Line::from(Span::styled("y: Yes  |  n: No", Style::default().fg(theme.muted).add_modifier(Modifier::ITALIC))),
+        flat_action_hints(theme, &[("y", "delete"), ("n", "cancel")]),
     ];
-    let dialog = Paragraph::new(content).block(Block::default().title(" Confirm Delete ").borders(Borders::ALL).border_style(Style::default().fg(theme.error)).style(Style::default().bg(theme.background))).alignment(Alignment::Center);
+    let block = dialog_block(app.state.config.style, theme, Line::from(" Confirm Delete "), None, theme.error, Some(theme.background), false);
+    let dialog = Paragraph::new(content).block(block).alignment(Alignment::Center);
     f.render_widget(dialog, dialog_area);
 }
 
@@ -435,16 +492,17 @@ pub fn render_unsaved_changes_dialog(f: &mut Frame, app: &App) {
     let dialog_width = 50.min(area.width.saturating_sub(4));
     let dialog_height = 10.min(area.height.saturating_sub(4));
     let dialog_area = Rect { x: (area.width.saturating_sub(dialog_width)) / 2, y: (area.height.saturating_sub(dialog_height)) / 2, width: dialog_width, height: dialog_height };
-    f.render_widget(Clear, dialog_area);
+    prepare_modal_dialog(f, app.state.config.style, theme, dialog_area, false);
     let content = vec![
         Line::from(""),
         Line::from(Span::styled("Save changes before returning to preview?", Style::default().fg(theme.warning).add_modifier(Modifier::BOLD))),
         Line::from(""),
         Line::from(Span::styled("Choose an action for your changes.", Style::default().fg(theme.foreground))),
         Line::from(""),
-        Line::from(Span::styled("S: Save  |  D: Discard  |  Esc: Keep editing", Style::default().fg(theme.muted).add_modifier(Modifier::ITALIC))),
+        flat_action_hints(theme, &[("S", "save"), ("D", "discard"), ("Esc", "keep editing")]),
     ];
-    let dialog = Paragraph::new(content).block(Block::default().title(" Unsaved Changes ").borders(Borders::ALL).border_style(Style::default().fg(theme.warning)).style(Style::default().bg(theme.background))).alignment(Alignment::Center);
+    let block = dialog_block(app.state.config.style, theme, Line::from(" Unsaved Changes "), None, theme.warning, Some(theme.background), false);
+    let dialog = Paragraph::new(content).block(block).alignment(Alignment::Center);
     f.render_widget(dialog, dialog_area);
 }
 
@@ -454,7 +512,7 @@ pub fn render_create_wiki_note_dialog(f: &mut Frame, app: &App) {
     let dialog_width = 55.min(area.width.saturating_sub(4));
     let dialog_height = 10.min(area.height.saturating_sub(4));
     let dialog_area = Rect { x: (area.width.saturating_sub(dialog_width)) / 2, y: (area.height.saturating_sub(dialog_height)) / 2, width: dialog_width, height: dialog_height };
-    f.render_widget(Clear, dialog_area);
+    prepare_modal_dialog(f, app.state.config.style, theme, dialog_area, false);
     let target = app.editor.pending_wiki_target.as_deref().unwrap_or("note");
     let content = vec![
         Line::from(""),
@@ -462,9 +520,10 @@ pub fn render_create_wiki_note_dialog(f: &mut Frame, app: &App) {
         Line::from(""),
         Line::from(Span::styled("Would you like to create it?", Style::default().fg(theme.foreground))),
         Line::from(""),
-        Line::from(Span::styled("y: Create  |  n: Cancel", Style::default().fg(theme.muted).add_modifier(Modifier::ITALIC))),
+        flat_action_hints(theme, &[("y", "create"), ("n", "cancel")]),
     ];
-    let dialog = Paragraph::new(content).block(Block::default().title(" Create Note ").borders(Borders::ALL).border_style(Style::default().fg(theme.info)).style(Style::default().bg(theme.background))).alignment(Alignment::Center);
+    let block = dialog_block(app.state.config.style, theme, Line::from(" Create Note "), None, theme.info, Some(theme.background), false);
+    let dialog = Paragraph::new(content).block(block).alignment(Alignment::Center);
     f.render_widget(dialog, dialog_area);
 }
 
@@ -474,7 +533,7 @@ pub fn render_delete_folder_confirm_dialog(f: &mut Frame, app: &App) {
     let dialog_width = 50.min(area.width.saturating_sub(4));
     let dialog_height = 11.min(area.height.saturating_sub(4));
     let dialog_area = Rect { x: (area.width.saturating_sub(dialog_width)) / 2, y: (area.height.saturating_sub(dialog_height)) / 2, width: dialog_width, height: dialog_height };
-    f.render_widget(Clear, dialog_area);
+    prepare_modal_dialog(f, app.state.config.style, theme, dialog_area, false);
     let folder_name = app.get_selected_folder_name().unwrap_or_else(|| "this folder".to_string());
     let content = vec![
         Line::from(""),
@@ -484,9 +543,10 @@ pub fn render_delete_folder_confirm_dialog(f: &mut Frame, app: &App) {
         Line::from(""),
         Line::from(Span::styled("This will delete all notes inside!", Style::default().fg(theme.warning))),
         Line::from(""),
-        Line::from(Span::styled("y: Yes  |  n: No", Style::default().fg(theme.muted).add_modifier(Modifier::ITALIC))),
+        flat_action_hints(theme, &[("y", "delete"), ("n", "cancel")]),
     ];
-    let dialog = Paragraph::new(content).block(Block::default().title(" Confirm Delete Folder ").borders(Borders::ALL).border_style(Style::default().fg(theme.error)).style(Style::default().bg(theme.background))).alignment(Alignment::Center);
+    let block = dialog_block(app.state.config.style, theme, Line::from(" Confirm Delete Folder "), None, theme.error, Some(theme.background), false);
+    let dialog = Paragraph::new(content).block(block).alignment(Alignment::Center);
     f.render_widget(dialog, dialog_area);
 }
 
@@ -496,16 +556,18 @@ pub fn render_rename_note_dialog(f: &mut Frame, app: &App) {
     let dialog_width = 50.min(area.width.saturating_sub(4));
     let dialog_height = 9.min(area.height.saturating_sub(4));
     let dialog_area = Rect { x: (area.width.saturating_sub(dialog_width)) / 2, y: (area.height.saturating_sub(dialog_height)) / 2, width: dialog_width, height: dialog_height };
-    f.render_widget(Clear, dialog_area);
+    prepare_modal_dialog(f, app.state.config.style, theme, dialog_area, false);
+    let block = dialog_block(app.state.config.style, theme, Line::from(" Rename Note "), None, theme.warning, Some(theme.background), false);
+    let inner_width = block.inner(dialog_area).width;
     let content = vec![
         Line::from(""),
         Line::from(Span::styled("Enter new name:", Style::default().fg(theme.foreground))),
         Line::from(""),
-        Line::from(vec![Span::styled("> ", Style::default().fg(theme.warning)), Span::styled(&app.state.input_buffer, Style::default().fg(theme.foreground)), Span::styled("█", Style::default().fg(theme.cursor))]),
+        flat_input_line(theme, &app.state.input_buffer, "", inner_width),
         Line::from(""),
-        Line::from(Span::styled("Enter: Rename  |  Esc: Cancel", Style::default().fg(theme.muted).add_modifier(Modifier::ITALIC))),
+        flat_action_hints(theme, &[("Enter", "rename")]),
     ];
-    let dialog = Paragraph::new(content).block(Block::default().title(" Rename Note ").borders(Borders::ALL).border_style(Style::default().fg(theme.warning)).style(Style::default().bg(theme.background))).alignment(Alignment::Center);
+    let dialog = Paragraph::new(content).block(block).alignment(Alignment::Center);
     f.render_widget(dialog, dialog_area);
 }
 
@@ -517,21 +579,23 @@ pub fn render_rename_folder_dialog(f: &mut Frame, app: &App) {
     let dialog_width = 50.min(area.width.saturating_sub(4));
     let dialog_height = dialog_height.min(area.height.saturating_sub(4));
     let dialog_area = Rect { x: (area.width.saturating_sub(dialog_width)) / 2, y: (area.height.saturating_sub(dialog_height)) / 2, width: dialog_width, height: dialog_height };
-    f.render_widget(Clear, dialog_area);
+    prepare_modal_dialog(f, app.state.config.style, theme, dialog_area, false);
+    let border_color = if has_error { theme.error } else { theme.info };
+    let block = dialog_block(app.state.config.style, theme, Line::from(" Rename Folder "), None, border_color, Some(theme.background), false);
+    let inner_width = block.inner(dialog_area).width;
     let mut content = vec![
         Line::from(""),
         Line::from(Span::styled("Enter new folder name:", Style::default().fg(theme.foreground))),
         Line::from(""),
-        Line::from(vec![Span::styled("> ", Style::default().fg(theme.info)), Span::styled(&app.state.input_buffer, Style::default().fg(theme.foreground)), Span::styled("█", Style::default().fg(theme.cursor))]),
+        flat_input_line(theme, &app.state.input_buffer, "", inner_width),
     ];
     if let Some(ref error) = app.state.dialog_error {
         content.push(Line::from(""));
         content.push(Line::from(Span::styled(error.as_str(), Style::default().fg(theme.error))));
     }
     content.push(Line::from(""));
-    content.push(Line::from(Span::styled("Enter: Rename  |  Esc: Cancel", Style::default().fg(theme.muted).add_modifier(Modifier::ITALIC))));
-    let border_color = if has_error { theme.error } else { theme.info };
-    let dialog = Paragraph::new(content).block(Block::default().title(" Rename Folder ").borders(Borders::ALL).border_style(Style::default().fg(border_color)).style(Style::default().bg(theme.background))).alignment(Alignment::Center);
+    content.push(flat_action_hints(theme, &[("Enter", "rename")]));
+    let dialog = Paragraph::new(content).block(block).alignment(Alignment::Center);
     f.render_widget(dialog, dialog_area);
 }
 
@@ -550,7 +614,10 @@ pub fn render_create_folder_dialog(f: &mut Frame, app: &App) {
     let dialog_width = 50.min(area.width.saturating_sub(4));
     let dialog_height = dialog_height.min(area.height.saturating_sub(4));
     let dialog_area = Rect { x: (area.width.saturating_sub(dialog_width)) / 2, y: (area.height.saturating_sub(dialog_height)) / 2, width: dialog_width, height: dialog_height };
-    f.render_widget(Clear, dialog_area);
+    prepare_modal_dialog(f, app.state.config.style, theme, dialog_area, false);
+    let border_color = if has_error { theme.error } else { theme.info };
+    let block = dialog_block(app.state.config.style, theme, Line::from(" New Folder "), None, border_color, Some(theme.background), false);
+    let inner_width = block.inner(dialog_area).width;
     let mut content = vec![Line::from(""), Line::from(Span::styled("Enter folder name:", Style::default().fg(theme.foreground)))];
     if let Some(ref folder_path) = app.vault.target_folder {
         if let Some(folder_name) = folder_path.file_name() {
@@ -558,15 +625,14 @@ pub fn render_create_folder_dialog(f: &mut Frame, app: &App) {
         }
     }
     content.push(Line::from(""));
-    content.push(Line::from(vec![Span::styled("> ", Style::default().fg(theme.info)), Span::styled(&app.state.input_buffer, Style::default().fg(theme.foreground)), Span::styled("█", Style::default().fg(theme.cursor))]));
+    content.push(flat_input_line(theme, &app.state.input_buffer, "", inner_width));
     if let Some(ref error) = app.state.dialog_error {
         content.push(Line::from(""));
         content.push(Line::from(Span::styled(error.as_str(), Style::default().fg(theme.error))));
     }
     content.push(Line::from(""));
-    content.push(Line::from(Span::styled("Enter: Create  |  Esc: Cancel", Style::default().fg(theme.muted).add_modifier(Modifier::ITALIC))));
-    let border_color = if has_error { theme.error } else { theme.info };
-    let dialog = Paragraph::new(content).block(Block::default().title(" New Folder ").borders(Borders::ALL).border_style(Style::default().fg(border_color)).style(Style::default().bg(theme.background))).alignment(Alignment::Center);
+    content.push(flat_action_hints(theme, &[("Enter", "create")]));
+    let dialog = Paragraph::new(content).block(block).alignment(Alignment::Center);
     f.render_widget(dialog, dialog_area);
 }
 
@@ -578,23 +644,25 @@ pub fn render_create_note_in_folder_dialog(f: &mut Frame, app: &App) {
     let dialog_width = 50.min(area.width.saturating_sub(4));
     let dialog_height = dialog_height.min(area.height.saturating_sub(4));
     let dialog_area = Rect { x: (area.width.saturating_sub(dialog_width)) / 2, y: (area.height.saturating_sub(dialog_height)) / 2, width: dialog_width, height: dialog_height };
-    f.render_widget(Clear, dialog_area);
+    prepare_modal_dialog(f, app.state.config.style, theme, dialog_area, false);
+    let border_color = if has_error { theme.error } else { theme.success };
+    let block = dialog_block(app.state.config.style, theme, Line::from(" New Note in Folder "), None, border_color, Some(theme.background), false);
+    let inner_width = block.inner(dialog_area).width;
     let folder_name = app.vault.target_folder.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "folder".to_string());
     let mut content = vec![
         Line::from(""),
         Line::from(Span::styled("Folder created! Now create your first note:", Style::default().fg(theme.success))),
         Line::from(Span::styled(format!("in {}/", folder_name), Style::default().fg(theme.info))),
         Line::from(""),
-        Line::from(vec![Span::styled("> ", Style::default().fg(theme.warning)), Span::styled(&app.state.input_buffer, Style::default().fg(theme.foreground)), Span::styled("█", Style::default().fg(theme.cursor))]),
+        flat_input_line(theme, &app.state.input_buffer, "", inner_width),
     ];
     if let Some(ref error) = app.state.dialog_error {
         content.push(Line::from(""));
         content.push(Line::from(Span::styled(error.as_str(), Style::default().fg(theme.error))));
     }
     content.push(Line::from(""));
-    content.push(Line::from(Span::styled("Enter: Create  |  Esc: Cancel (removes folder)", Style::default().fg(theme.muted).add_modifier(Modifier::ITALIC))));
-    let border_color = if has_error { theme.error } else { theme.success };
-    let dialog = Paragraph::new(content).block(Block::default().title(" New Note in Folder ").borders(Borders::ALL).border_style(Style::default().fg(border_color)).style(Style::default().bg(theme.background))).alignment(Alignment::Center);
+    content.push(flat_action_hints(theme, &[("Enter", "create"), ("Esc", "cancel (removes folder)")]));
+    let dialog = Paragraph::new(content).block(block).alignment(Alignment::Center);
     f.render_widget(dialog, dialog_area);
 }
 
@@ -604,7 +672,7 @@ pub fn render_empty_directory_dialog(f: &mut Frame, app: &App) {
     let dialog_width = 55.min(area.width.saturating_sub(4));
     let dialog_height = 12.min(area.height.saturating_sub(4));
     let dialog_area = Rect { x: (area.width.saturating_sub(dialog_width)) / 2, y: (area.height.saturating_sub(dialog_height)) / 2, width: dialog_width, height: dialog_height };
-    f.render_widget(Clear, dialog_area);
+    prepare_modal_dialog(f, app.state.config.style, theme, dialog_area, false);
     let content = vec![
         Line::from(""),
         Line::from(Span::styled("This directory is empty", Style::default().fg(theme.warning).add_modifier(Modifier::BOLD))),
@@ -616,7 +684,8 @@ pub fn render_empty_directory_dialog(f: &mut Frame, app: &App) {
         Line::from(""),
         Line::from(Span::styled("Press Enter or Esc to continue", Style::default().fg(theme.muted).add_modifier(Modifier::ITALIC))),
     ];
-    let dialog = Paragraph::new(content).block(Block::default().title(" Getting Started ").borders(Borders::ALL).border_style(Style::default().fg(theme.warning)).style(Style::default().bg(theme.background))).alignment(Alignment::Center);
+    let block = dialog_block(app.state.config.style, theme, Line::from(" Getting Started "), None, theme.warning, Some(theme.background), false);
+    let dialog = Paragraph::new(content).block(block).alignment(Alignment::Center);
     f.render_widget(dialog, dialog_area);
 }
 
@@ -627,11 +696,12 @@ pub fn render_help_dialog(f: &mut Frame, app: &App) -> usize {
     let dialog_width = 90.min(area.width.saturating_sub(4));
     let dialog_height = area.height.saturating_sub(4).min(50);
     let dialog_area = Rect { x: (area.width.saturating_sub(dialog_width)) / 2, y: (area.height.saturating_sub(dialog_height)) / 2, width: dialog_width, height: dialog_height };
-    f.render_widget(Clear, dialog_area);
-    let block = Block::default().title(" Help - All keybindings (j/k or arrows to scroll) ").borders(Borders::ALL).border_style(Style::default().fg(dialog_theme.border)).style(Style::default().bg(dialog_theme.background));
+    prepare_modal_dialog(f, app.state.config.style, theme, dialog_area, false);
+    let block = dialog_block(app.state.config.style, theme, Line::from(" Help - All keybindings (j/k or arrows to scroll) "), None, dialog_theme.border, Some(dialog_theme.background), false);
     let inner_area = block.inner(dialog_area);
     f.render_widget(block, dialog_area);
-    let columns = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage(50), Constraint::Percentage(50)]).split(inner_area);
+    let split = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Fill(1), Constraint::Length(3), Constraint::Fill(1)]).split(inner_area);
+    let columns = [split[0], split[2]];
     let key_style = Style::default().fg(theme.warning);
     let desc_style = Style::default().fg(dialog_theme.text);
     let header_style = Style::default().fg(dialog_theme.title).add_modifier(Modifier::BOLD);
@@ -831,7 +901,7 @@ pub fn render_directory_not_found_dialog(f: &mut Frame, app: &App) {
     let dialog_width = 58.min(area.width.saturating_sub(4));
     let dialog_height = 14.min(area.height.saturating_sub(4));
     let dialog_area = Rect { x: (area.width.saturating_sub(dialog_width)) / 2, y: (area.height.saturating_sub(dialog_height)) / 2, width: dialog_width, height: dialog_height };
-    f.render_widget(Clear, dialog_area);
+    prepare_modal_dialog(f, app.state.config.style, theme, dialog_area, false);
     let content = vec![
         Line::from(""),
         Line::from(Span::styled("Directory Not Found", Style::default().fg(theme.error).add_modifier(Modifier::BOLD))),
@@ -850,7 +920,8 @@ pub fn render_directory_not_found_dialog(f: &mut Frame, app: &App) {
         Line::from(""),
         Line::from(Span::styled("Config: ~/.config/ekphos/config.toml", Style::default().fg(theme.muted).add_modifier(Modifier::ITALIC))),
     ];
-    let dialog = Paragraph::new(content).block(Block::default().title(" Error ").borders(Borders::ALL).border_style(Style::default().fg(theme.error)).style(Style::default().bg(theme.background))).alignment(Alignment::Center);
+    let block = dialog_block(app.state.config.style, theme, Line::from(" Error "), None, theme.error, Some(theme.background), false);
+    let dialog = Paragraph::new(content).block(block).alignment(Alignment::Center);
     f.render_widget(dialog, dialog_area);
 }
 
