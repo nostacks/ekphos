@@ -4,6 +4,8 @@ Notable Ekphos changes are summarized here. The in-app “What’s new” dialog
 
 ## [Unreleased]
 
+## [0.70.20] - 2026-12-12
+
 ### Announcement
 
 Happy holidays! There's an easter egg in the welcome dialog :) Turn it off with `easter_egg = false`.
@@ -112,7 +114,8 @@ Ekphos is now part of nostacks, a software lab founded by Ekphos’s creator. Ek
 
 - Improved terminal compatibility and packaging across supported platforms.
 
-[Unreleased]: https://github.com/nostacks/ekphos/compare/v0.70.10...HEAD
+[Unreleased]: https://github.com/nostacks/ekphos/compare/v0.70.20...HEAD
+[0.70.20]: https://github.com/nostacks/ekphos/releases/tag/v0.70.20
 [0.70.10]: https://github.com/nostacks/ekphos/releases/tag/v0.70.10
 [0.70.0]: https://github.com/nostacks/ekphos/releases/tag/v0.70.0
 [0.60.50]: https://github.com/nostacks/ekphos/releases/tag/v0.60.50
