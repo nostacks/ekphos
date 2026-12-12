@@ -4,6 +4,8 @@ Notable Ekphos changes are summarized here. The in-app “What’s new” dialog
 
 ## [Unreleased]
 
+## [0.70.10] - 2026-12-12
+
 ### Summary
 
 - Added 15 official themes: Tokyo Night (night, Storm, day), Nord, One Dark, Rosé Pine (main, Moon, Dawn), Everforest (dark, light), Solarized (dark, light), Monokai, and GitHub (dark, light).
@@ -106,7 +108,8 @@ Ekphos is now part of nostacks, a software lab founded by Ekphos’s creator. Ek
 
 - Improved terminal compatibility and packaging across supported platforms.
 
-[Unreleased]: https://github.com/nostacks/ekphos/compare/v0.70.0...HEAD
+[Unreleased]: https://github.com/nostacks/ekphos/compare/v0.70.10...HEAD
+[0.70.10]: https://github.com/nostacks/ekphos/releases/tag/v0.70.10
 [0.70.0]: https://github.com/nostacks/ekphos/releases/tag/v0.70.0
 [0.60.50]: https://github.com/nostacks/ekphos/releases/tag/v0.60.50
 [0.60.40]: https://github.com/nostacks/ekphos/releases/tag/v0.60.40
