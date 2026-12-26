@@ -1105,7 +1105,7 @@ impl App {
         }
     }
 
-    /// Open a link - navigates internally for .md files, opens externally otherwise
+    /// Open a link - navigates internally for Markdown files, opens externally otherwise
     pub fn open_link(&mut self, url: &str) {
         if !url.starts_with("http://") && !url.starts_with("https://") {
             let (path_part, heading) = if let Some(hash_pos) = url.find('#') { (&url[..hash_pos], Some(&url[hash_pos + 1..])) } else { (url, None) };
@@ -1115,7 +1115,7 @@ impl App {
                 }
                 return;
             }
-            if path_part.ends_with(".md") {
+            if crate::vault::strip_markdown_extension(path_part).is_some() {
                 let base_dir = self.current_note().and_then(|n| n.file_path.as_ref()).and_then(|p| p.parent()).map(|p| p.to_path_buf()).unwrap_or_else(|| self.state.config.notes_path());
                 let resolved = base_dir.join(path_part);
                 if let Ok(canonical) = resolved.canonicalize() {

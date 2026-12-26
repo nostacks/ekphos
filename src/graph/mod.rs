@@ -689,7 +689,7 @@ fn merge_relation(existing: GraphRelation, next: GraphRelation) -> GraphRelation
     }
 }
 fn normalize_wiki_path(path: &str) -> String {
-    path.trim().trim_end_matches(".md").replace('\\', "/")
+    path.trim().trim_end_matches(".md").trim_end_matches(".mdx").replace('\\', "/")
 }
 fn extract_wiki_targets(content: &str) -> Vec<String> {
     let mut targets = Vec::new();

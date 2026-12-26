@@ -142,7 +142,7 @@ impl App {
         let notes_path = self.state.config.notes_path();
         if let Ok(relative) = file_path.strip_prefix(&notes_path) {
             let path_str = relative.to_string_lossy();
-            if let Some(stripped) = path_str.strip_suffix(".md") {
+            if let Some(stripped) = crate::vault::strip_markdown_extension(&path_str) {
                 return Some(stripped.to_string());
             }
         }

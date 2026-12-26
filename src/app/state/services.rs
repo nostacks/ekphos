@@ -355,7 +355,7 @@ impl App {
                 if let Some(file_path) = &note.file_path {
                     if let Ok(relative) = file_path.strip_prefix(&notes_path) {
                         let path_str = relative.to_string_lossy();
-                        if let Some(stripped) = path_str.strip_suffix(".md") {
+                        if let Some(stripped) = crate::vault::strip_markdown_extension(&path_str) {
                             self.document.wiki_target_cache.insert(stripped.to_string());
                             self.document.wiki_target_cache.insert(note.title.clone());
                             self.document.wiki_target_cache.insert(note.title.to_lowercase());
