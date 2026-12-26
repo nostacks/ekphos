@@ -1490,7 +1490,7 @@ fn build_base_corpus(root: &std::path::Path, notes: &[Note], unlocked_bodies: &H
             continue;
         };
         let relative = relative_path.to_string_lossy().replace('\\', "/");
-        let extension = note.kind.extension().to_string();
+        let extension = note.extension().to_string();
         let folder = relative_path.parent().filter(|parent| !parent.as_os_str().is_empty()).map(|parent| parent.to_string_lossy().replace('\\', "/")).unwrap_or_default();
         let mut properties = BTreeMap::new();
         let mut tags = Vec::new();

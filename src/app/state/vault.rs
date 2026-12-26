@@ -709,7 +709,7 @@ impl App {
             return false;
         };
         let old_title = self.vault.notes[note_index].title.clone();
-        let extension = self.vault.notes[note_index].kind.extension();
+        let extension = self.vault.notes[note_index].extension();
         if old_title == new_name {
             self.state.dialog_error = None;
             return true;
@@ -911,10 +911,7 @@ impl App {
             return Err("Source file no longer exists".to_string());
         }
         self.ensure_existing_path_in_vault(source, false)?;
-        let extension = source.extension().and_then(|extension| extension.to_str()).and_then(|extension| match extension {
-            "md" | "base" | "canvas" => Some(extension),
-            _ => None,
-        });
+        let extension = source.extension().and_then(|extension| extension.to_str()).filter(|_| crate::vault::VaultFileKind::from_path(source).is_some());
         let Some(extension) = extension else {
             return Err("Unsupported document type".to_string());
         };
@@ -1069,7 +1066,7 @@ impl App {
                 }
                 if file_type.is_dir() {
                     files.extend(Self::collect_markdown_files(&path));
-                } else if file_type.is_file() && path.extension().map(|ext| ext == "md").unwrap_or(false) {
+                } else if file_type.is_file() && crate::vault::VaultFileKind::from_path(&path) == Some(crate::vault::VaultFileKind::Markdown) {
                     files.push(path);
                 }
             }
@@ -1119,7 +1116,7 @@ impl App {
     pub(super) fn calculate_wiki_path(file_path: &std::path::Path, notes_root: &std::path::Path) -> String {
         if let Ok(relative) = file_path.strip_prefix(notes_root) {
             let path_str = relative.to_string_lossy();
-            if let Some(stripped) = path_str.strip_suffix(".md") {
+            if let Some(stripped) = crate::vault::strip_markdown_extension(&path_str) {
                 return stripped.to_string();
             }
             path_str.to_string()
@@ -1230,6 +1227,20 @@ mod tests {
         assert_eq!(frontmatter.extra["created"].as_str(), Some("2026-09-10"));
         assert_eq!(frontmatter.extra["folder"].as_str(), Some("."));
         assert!(content.ends_with("# Manual\n\n"));
+    }
+
+    #[test]
+    fn rename_and_move_keep_mdx_extension() {
+        let mut fixture = Fixture::new([]);
+        let path = fixture.vault.join("Energy.mdx");
+        fs::write(&path, "Energy $E=mc^2$").unwrap();
+        fixture.app.load_notes_from_dir();
+        assert!(fixture.app.select_note_by_path(&path));
+        assert!(fixture.app.rename_note("Physics"));
+        let folder = fixture.vault.join("Science");
+        fs::create_dir(&folder).unwrap();
+        fixture.app.move_note(&fixture.vault.join("Physics.mdx"), &folder, "Physics").unwrap();
+        assert_eq!(fs::read_to_string(folder.join("Physics.mdx")).unwrap(), "Energy $E=mc^2$");
     }
 
     #[test]

@@ -129,7 +129,7 @@ fn print_help() {
     println!("ARGUMENTS:");
     println!("    [PATH]           Open a file or folder directly");
     println!("                     - If PATH is a folder, opens it as the notes directory");
-    println!("                     - If PATH is a .md, .base, or .canvas file, opens it and its parent folder");
+    println!("                     - If PATH is a .md, .mdx, .base, or .canvas file, opens it and its parent folder");
     println!();
     println!("OPTIONS:");
     println!("    -h, --help       Print help information");

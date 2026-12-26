@@ -61,6 +61,12 @@ pub struct Note {
     pub encrypted: bool,
 }
 
+impl Note {
+    pub(super) fn extension(&self) -> &str {
+        self.file_path.as_deref().and_then(|path| path.extension()).and_then(|ext| ext.to_str()).unwrap_or_else(|| self.kind.extension())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct CompactFrontmatter {
     pub tags: Box<[Box<str>]>,

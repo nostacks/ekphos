@@ -36,7 +36,7 @@ pub enum VaultFileKind {
 impl VaultFileKind {
     pub fn from_path(path: &Path) -> Option<Self> {
         match path.extension().and_then(|extension| extension.to_str()) {
-            Some("md") => Some(Self::Markdown),
+            Some("md" | "mdx") => Some(Self::Markdown),
             Some("base") => Some(Self::Base),
             Some("canvas") => Some(Self::Canvas),
             _ => None,
@@ -386,6 +386,10 @@ pub fn contains_supported_document(path: &Path) -> bool {
     })
 }
 
+pub(crate) fn strip_markdown_extension(path: &str) -> Option<&str> {
+    path.strip_suffix(".md").or_else(|| path.strip_suffix(".mdx"))
+}
+
 pub fn contains_markdown(path: &Path) -> bool {
     let Ok(entries) = fs::read_dir(path) else {
         return false;
@@ -400,7 +404,7 @@ pub fn contains_markdown(path: &Path) -> bool {
         } else if file_type.is_dir() {
             !entry_path.file_name().is_some_and(|name| name.to_string_lossy().starts_with('.')) && contains_markdown(&entry_path)
         } else {
-            file_type.is_file() && entry_path.extension().is_some_and(|extension| extension == "md")
+            file_type.is_file() && VaultFileKind::from_path(&entry_path) == Some(VaultFileKind::Markdown)
         }
     })
 }
@@ -653,6 +657,19 @@ mod tests {
         let first_id = note.metadata.id;
         let (_, rescanned) = Vault::scan(&root).unwrap();
         assert_eq!(first_note(&rescanned).metadata.id, first_id);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn catalog_loads_mdx_as_markdown() {
+        let root = fixture();
+        fs::rename(root.join("folder/note.md"), root.join("folder/note.mdx")).unwrap();
+        assert!(contains_markdown(&root));
+        let (vault, entries) = Vault::scan(&root).unwrap();
+        let note = first_note(&entries);
+        assert_eq!(note.kind, VaultFileKind::Markdown);
+        assert_eq!(note.metadata.path.as_str(), "folder/note.mdx");
+        assert_eq!(&*vault.load_body(note.metadata.id).unwrap(), "---\ntags: [one]\n---\n# Note");
         let _ = fs::remove_dir_all(root);
     }
 
