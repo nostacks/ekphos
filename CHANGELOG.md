@@ -4,6 +4,10 @@ Notable Ekphos changes are summarized here. The in-app “What’s new” dialog
 
 ## [Unreleased]
 
+### Summary
+
+- Fixed copying selected text in Unix tmux sessions without a native clipboard. This requires `set-clipboard on` in tmux and a terminal that accepts OSC 52 clipboard writes.
+
 ## [0.70.20] - 2026-12-12
 
 ### Announcement
