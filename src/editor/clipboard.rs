@@ -7,6 +7,7 @@ pub type ClipboardResult<T> = Result<T, ClipboardError>;
 pub enum ClipboardError {
     ContextCreation(String),
     ReadError(String),
+    WriteError(String),
     ConversionError(String),
 }
 
@@ -15,6 +16,7 @@ impl std::fmt::Display for ClipboardError {
         match self {
             Self::ContextCreation(error) => write!(formatter, "Failed to create clipboard context: {error}"),
             Self::ReadError(error) => write!(formatter, "Failed to read clipboard: {error}"),
+            Self::WriteError(error) => write!(formatter, "Failed to write clipboard: {error}"),
             Self::ConversionError(error) => write!(formatter, "Failed to convert HTML: {error}"),
         }
     }
@@ -70,7 +72,7 @@ impl MemoryClipboard {
 
 impl Clipboard for MemoryClipboard {
     fn set_text(&self, text: &str) -> ClipboardResult<()> {
-        let mut value = self.text.lock().map_err(|_| ClipboardError::ReadError("in-memory clipboard lock poisoned".to_string()))?;
+        let mut value = self.text.lock().map_err(|_| ClipboardError::WriteError("in-memory clipboard lock poisoned".to_string()))?;
         *value = Some(text.to_string());
         Ok(())
     }

@@ -117,9 +117,23 @@ fn with_clipboard<T>(f: impl FnOnce(&ClipboardContext) -> T) -> Option<T> {
     Some(f(&guard))
 }
 
+#[cfg(all(unix, not(target_os = "android")))]
+fn write_osc52(mut out: impl std::io::Write, text: &str) -> std::io::Result<()> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    write!(out, "\x1b]52;c;{}\x07", STANDARD.encode(text))?;
+    out.flush()
+}
+
 #[cfg(not(target_os = "android"))]
 fn set_system_text_result(text: &str) -> ClipboardResult<()> {
-    with_clipboard(|ctx| ctx.set_text(text.to_string()).map_err(|error| ClipboardError::ReadError(error.to_string()))).unwrap_or_else(|| Err(ClipboardError::ContextCreation("clipboard unavailable".to_string())))
+    let native = with_clipboard(|ctx| ctx.set_text(text.to_string()).map_err(|error| ClipboardError::WriteError(error.to_string())));
+    #[cfg(unix)]
+    if native.is_none() && std::env::var_os("TMUX").is_some_and(|value| !value.is_empty()) {
+        // Ekphos redirects stdout to /dev/null, so send OSC 52 through the controlling terminal.
+        let tty = std::fs::OpenOptions::new().write(true).open("/dev/tty").map_err(|error| ClipboardError::ContextCreation(error.to_string()))?;
+        return write_osc52(tty, text).map_err(|error| ClipboardError::WriteError(error.to_string()));
+    }
+    native.unwrap_or_else(|| Err(ClipboardError::ContextCreation("clipboard unavailable".to_string())))
 }
 
 #[cfg(target_os = "android")]
@@ -313,6 +327,14 @@ pub fn get_content_plain_from(clipboard: &dyn Clipboard) -> ClipboardResult<Clip
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(unix, not(target_os = "android")))]
+    #[test]
+    fn osc52_encodes_multiline_utf8_selection() {
+        let mut output = Vec::new();
+        write_osc52(&mut output, "first\ncafé").unwrap();
+        assert_eq!(output, b"\x1b]52;c;Zmlyc3QKY2Fmw6k=\x07");
+    }
 
     #[test]
     fn html_clipboard_content_is_converted_before_plain_text() {
